@@ -11,6 +11,7 @@
 #   size.sh [build]         linked flash/RAM of the face engine
 #   render_all.sh           the standard set of GIFs and contact sheets
 #   eye_lab out.bin "h=9,w=38,bend=-16:16:9"   eye shape parameter sweeps
+#   ui_sim boot|sleep|menu|clock out.bin                   boot, menu and clock screens
 #   face_sim gallery|morph:<from>,<to>|bench   extra scenarios
 cmake_minimum_required(VERSION 3.16)
 project(face_sim C CXX)
@@ -29,34 +30,43 @@ target_compile_options(u8g2_host PRIVATE -w -O2)
 
 add_executable(face_sim
   main.cpp
-  ${REPO}/components/leor_core/src/mochi_eyes_engine.cpp
-  ${REPO}/components/leor_core/src/face_raster.cpp
-  ${REPO}/components/leor_core/src/face_shapes.cpp)
+  ${REPO}/components/pipo_core/src/mochi_eyes_engine.cpp
+  ${REPO}/components/pipo_core/src/face_raster.cpp
+  ${REPO}/components/pipo_core/src/face_shapes.cpp)
 target_include_directories(face_sim PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/shim
   ${CMAKE_CURRENT_LIST_DIR}
-  ${REPO}/components/leor_core/include)
+  ${REPO}/components/pipo_core/include)
 target_link_libraries(face_sim PRIVATE u8g2_host)
 target_compile_options(face_sim PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter
   -Wno-unused-private-field)  # perf counters are device-only
 
 # Shape lab: face_shapes + raster only (no engine).
 add_executable(eye_lab eye_lab.cpp
-  ${REPO}/components/leor_core/src/face_raster.cpp
-  ${REPO}/components/leor_core/src/face_shapes.cpp)
-target_include_directories(eye_lab PRIVATE ${REPO}/components/leor_core/include)
+  ${REPO}/components/pipo_core/src/face_raster.cpp
+  ${REPO}/components/pipo_core/src/face_shapes.cpp)
+target_include_directories(eye_lab PRIVATE ${REPO}/components/pipo_core/include)
 target_compile_options(eye_lab PRIVATE -O2 -Wall -Wextra)
+
+# Boot, menu and clock screens.
+add_executable(ui_sim ui_sim.cpp ${REPO}/components/pipo_core/src/ui_screens.cpp)
+target_include_directories(ui_sim PRIVATE
+  ${CMAKE_CURRENT_LIST_DIR}/shim
+  ${CMAKE_CURRENT_LIST_DIR}
+  ${REPO}/components/pipo_core/include)
+target_link_libraries(ui_sim PRIVATE u8g2_host)
+target_compile_options(ui_sim PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 
 # Optional: the engine from another git revision, for side-by-side
 # comparisons (-DFACE_SIM_OLD_REV=main).
 if(FACE_SIM_OLD_REV)
   set(OLD ${CMAKE_BINARY_DIR}/old)
-  foreach(f include/leor/mochi_eyes_engine.hpp include/leor/display_backend.hpp
-            include/leor/config.hpp src/mochi_eyes_engine.cpp)
+  foreach(f include/pipo/mochi_eyes_engine.hpp include/pipo/display_backend.hpp
+            include/pipo/config.hpp src/mochi_eyes_engine.cpp)
     get_filename_component(d ${OLD}/${f} DIRECTORY)
     file(MAKE_DIRECTORY ${d})
     execute_process(
-      COMMAND git show ${FACE_SIM_OLD_REV}:components/leor_core/${f}
+      COMMAND git show ${FACE_SIM_OLD_REV}:components/pipo_core/${f}
       WORKING_DIRECTORY ${REPO}
       OUTPUT_FILE ${OLD}/${f})
   endforeach()
