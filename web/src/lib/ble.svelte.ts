@@ -12,6 +12,15 @@ declare global {
 type BluetoothDevice = any;
 type BluetoothRemoteGATTCharacteristic = any;
 
+// Board properties reported by the firmware (hw:status / sync "hardware.props").
+// Pins are ESP32-C3 GPIO numbers; -1 = not fitted.
+export interface HardwareProps {
+    board: string; panel: string; addr: string; w: number; h: number; sda: number; scl: number;
+    imu: string; touch_mode: 'off' | 'fixed' | 'detect'; touch_pin: number;
+    power_rail_pin: number; buzzer_pin: number; status_led_pin: number;
+    battery_adc_pin: number; battery: 0 | 1; battery_divider_ratio: number;
+}
+
 // Gesture mapping type
 export type GestureMapping = { name: string; action: string };
 
@@ -36,8 +45,8 @@ export const bleState = $state({
         mw: 20, lt: 1000, vt: 2000, bi: 3,
         gs: 6, os: 12, ss: 10, td: 3000, // gaze speed, openness speed, squish speed, touch hold delay (ms)
         tr: 0, dp: 60, ee: 1, // ee = eye side edges (0=off,1=dotted,2=solid); expression transition style (0=auto,1=morph,2=slide,3=turn,4=wipe), 3D depth (0-100)
-        wp: 0, pp: 1, ct: 127, nd: 5000, st: 0, // wake GPIO pin, power-control GPIO pin, contrast (0-255), notification duration (ms), sleep timer (minutes, 0=off)
-        touchMode: 2, buzzerMode: 0, wifiMode: 0 // 0=off,1=on,2=detect; 0=off,1=on; 0=off,1=on
+        ct: 127, nd: 5000, st: 0, // contrast (0-255), notification duration (ms), sleep timer (minutes, 0=off)
+        wifiMode: 0 // 0=off,1=on
     },
     display: {
         type: 'sh1106',  // sh1106 or ssd1306
@@ -61,8 +70,11 @@ export const bleState = $state({
     clockSeconds: 0,
     clock24Hour: true,
     hardware: {
-        display: 0, gyro: 0, buzzer: 0, touch: 0, power: 0
+        display: 0, gyro: 0, buzzer: 0, touch: 0, power: 0, battery: 1,
+        // Board properties, fixed in firmware (config.hpp) and read-only here.
+        props: null as HardwareProps | null
     },
+    battery: { on: false, mv: 0, pct: -1 }, // pct -1 = unknown / no cell
     wifi: { ssid: '', status: '', pass: '' },
     wifiAps: [] as { ssid: string; rssi: number; auth: number }[],
     // Gesture calibration state (synced from device)
@@ -116,8 +128,7 @@ export function getSettingsGs() { return bleState.settings.gs; }
 export function getSettingsOs() { return bleState.settings.os; }
 export function getSettingsSs() { return bleState.settings.ss; }
 export function getSettingsTd() { return bleState.settings.td; }
-export function getSettingsWp() { return bleState.settings.wp; }
-export function getSettingsPp() { return bleState.settings.pp; }
+export function getBattery() { return bleState.battery; }
 export function getSettingsCt() { return bleState.settings.ct; }
 export function getSettingsNd() { return bleState.settings.nd; }
 export function getSettingsSt() { return bleState.settings.st; }
@@ -125,8 +136,6 @@ export function getSettingsTr() { return bleState.settings.tr; }
 export function getSettingsDp() { return bleState.settings.dp; }
 export function getSettingsEe() { return bleState.settings.ee; }
 
-export function getTouchMode() { return bleState.settings.touchMode; }
-export function getBuzzerMode() { return bleState.settings.buzzerMode; }
 
 export function getGestureMatching() { return bleState.gestureMatching; }
 export function getGestureInverted() { return bleState.gestureInverted; }
@@ -220,8 +229,7 @@ export function setSettingsGs(val: number) { bleState.settings.gs = val; }
 export function setSettingsOs(val: number) { bleState.settings.os = val; }
 export function setSettingsSs(val: number) { bleState.settings.ss = val; }
 export function setSettingsTd(val: number) { bleState.settings.td = val; }
-export function setSettingsWp(val: number) { bleState.settings.wp = val; }
-export function setSettingsPp(val: number) { bleState.settings.pp = val; }
+
 export function setSettingsCt(val: number) { bleState.settings.ct = val; }
 export function setSettingsNd(val: number) { bleState.settings.nd = val; }
 export function setSettingsSt(val: number) { bleState.settings.st = val; }
@@ -229,14 +237,6 @@ export function setSettingsTr(val: number) { bleState.settings.tr = val; }
 export function setSettingsDp(val: number) { bleState.settings.dp = val; }
 export function setSettingsEe(val: number) { bleState.settings.ee = val; }
 
-export function setTouchMode(mode: number) {
-    bleState.settings.touchMode = mode;
-    sendCommand(`set:tm=${mode}`);
-}
-export function setBuzzerMode(mode: number) {
-    bleState.settings.buzzerMode = mode;
-    sendCommand(`set:bm=${mode}`);
-}
 
 export async function saveWifiCredentials(ssid: string, pass: string) {
     await sendCommand(`wifi:ssid=${ssid}`);
@@ -312,16 +312,16 @@ export async function reconnect(): Promise<boolean> {
         }
 
         const devices = await navigator.bluetooth.getDevices();
-        const leorDevice = devices.find(d =>
+        const pipoDevice = devices.find(d =>
             d.name?.includes('Testkit') ||
             d.gatt?.connected === false
         );
 
-        if (!leorDevice) {
-            throw new Error('No paired Leor device found');
+        if (!pipoDevice) {
+            throw new Error('No paired Pipo device found');
         }
 
-        device = leorDevice;
+        device = pipoDevice;
         await setupConnection();
         return true;
     } catch (error: any) {
@@ -375,8 +375,6 @@ async function setupConnection(): Promise<void> {
                                     (bleState.settings as any)[key] = data.settings[key];
                                 }
                             });
-                            if ('tm' in data.settings) bleState.settings.touchMode = data.settings.tm;
-                            if ('bm' in data.settings) bleState.settings.buzzerMode = data.settings.bm;
                             if ('wm' in data.settings) bleState.settings.wifiMode = data.settings.wm;
                         }
                         if (data.display) {
@@ -424,7 +422,14 @@ async function setupConnection(): Promise<void> {
                                 if ('sec' in data.clock) bleState.clockSeconds = data.clock.sec;
                                 if ('fmt' in data.clock) bleState.clock24Hour = (data.clock.fmt === 24);
                             }
+                            if (data.battery) {
+                                if ('on' in data.battery) bleState.battery.on = data.battery.on === 1;
+                                if ('mv' in data.battery) bleState.battery.mv = data.battery.mv;
+                                if ('pct' in data.battery) bleState.battery.pct = data.battery.pct;
+                            }
                             if (data.hardware) {
+                                if ('battery' in data.hardware) bleState.hardware.battery = data.hardware.battery;
+                                if (data.hardware.props) bleState.hardware.props = data.hardware.props;
                                 if ('display' in data.hardware) bleState.hardware.display = data.hardware.display;
                                 if ('gyro' in data.hardware) bleState.hardware.gyro = data.hardware.gyro;
                                 if ('buzzer' in data.hardware) bleState.hardware.buzzer = data.hardware.buzzer;
@@ -454,6 +459,8 @@ async function setupConnection(): Promise<void> {
                             if ('buzzer' in data) bleState.hardware.buzzer = data.buzzer;
                             if ('touch' in data) bleState.hardware.touch = data.touch;
                             if ('power' in data) bleState.hardware.power = data.power;
+                            if ('battery' in data) bleState.hardware.battery = data.battery;
+                            if (data.props) bleState.hardware.props = data.props;
                         }
 
                         if (data.type === 'wifi') {
@@ -498,6 +505,17 @@ async function setupConnection(): Promise<void> {
             const value = chunk;
             bleState.lastStatus = value;
 
+            // Parse battery status: "bat:87% mv=3990 pin=1", "bat:none pin=1 mv=12", "bat:off"
+            if (value.startsWith('bat:')) {
+                const body = value.substring(4);
+                bleState.battery.on = !body.startsWith('off');
+                const mv = body.match(/mv=(\d+)/);
+                bleState.battery.mv = mv ? parseInt(mv[1]) : 0;
+                const pct = body.match(/^(\d+)%/);
+                bleState.battery.pct = pct ? parseInt(pct[1]) : -1;
+                return;
+            }
+
             // Parse ble:name= response
             if (value.startsWith('ble:name=')) {
                 bleState.bleDeviceName = value.substring(9).split(' ')[0]; // strip any trailing message
@@ -505,13 +523,13 @@ async function setupConnection(): Promise<void> {
             }
 
             // Parse appearance and gesture settings
-            const params = ['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td', 'wp', 'pp', 'rt', 'cf', 'cd', 'gm', 'gtd'];
+            const params = ['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td', 'rt', 'cf', 'cd', 'gm', 'gtd'];
             if (value.includes('=') || value.includes('gs:')) {
                 params.forEach(param => {
                     const match = value.match(new RegExp(`${param}=(\\d+(\\.\\d+)?)`));
                     if (match) {
                         const val = parseFloat(match[1]);
-                        if (['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td', 'wp', 'pp'].includes(param)) {
+                        if (['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td'].includes(param)) {
                             (bleState.settings as any)[param] = val;
                         } else if (param === 'rt') {
                             bleState.gestureReactionTime = val;
