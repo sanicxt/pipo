@@ -1,0 +1,76 @@
+#pragma once
+
+#include "pipo/battery_service.hpp"
+#include "pipo/ble_service.hpp"
+#include "pipo/buzzer_service.hpp"
+#include "pipo/clock_service.hpp"
+#include "pipo/gesture_service.hpp"
+#include "pipo/hardware_status.hpp"
+#include "pipo/mochi_eyes_engine.hpp"
+#include "pipo/notification_overlay.hpp"
+#include "pipo/power_service.hpp"
+#include "pipo/preferences.hpp"
+#include "pipo/shuffle_service.hpp"
+#include "pipo/display_backend.hpp"
+#include "pipo/config.hpp"
+#include "pipo/wifi_time_sync_service.hpp"
+
+#include <functional>
+#include <string>
+
+namespace pipo {
+
+class CommandRouter {
+  public:
+    CommandRouter(Preferences& preferences,
+                  DisplayPanel& display_config,
+                  DisplayBackend& display,
+                  MochiEyesEngine& eyes,
+                  GestureService& gestures,
+                  ShuffleService& shuffle,
+                  ClockService& clock,
+                  PowerService& power,
+                  BleService& ble,
+                  BuzzerService& buzzer,
+                  const HardwareStatus& hw,
+                  WifiTimeSyncService& wifi);
+
+    std::string handle(std::string cmd, uint32_t now_ms, bool is_manual = true);
+    void set_notif_overlay(NotificationOverlay* notif);
+    void set_battery(BatteryService* battery) { battery_ = battery; }
+    void set_runtime_config(const BoardConfig* config) { runtime_config_ = config; }
+    void set_buzzer_callback(std::function<void(bool)> cb) { buzzer_cb_ = std::move(cb); }
+    uint32_t notif_duration_ms() const { return notif_duration_ms_; }
+
+  private:
+    std::string handle_settings(const std::string& params, uint32_t now_ms);
+    std::string handle_shuffle(const std::string& params);
+    std::string handle_display(const std::string& params);
+    std::string handle_clock(const std::string& params, uint32_t now_ms);
+    std::string sync_json(uint32_t now_ms) const;
+    std::string hw_json() const;
+    std::string hw_props_json() const;
+    void reset_effects();
+
+    Preferences& preferences_;
+    DisplayPanel& display_config_;
+    DisplayBackend& display_;
+    MochiEyesEngine& eyes_;
+    GestureService& gestures_;
+    ShuffleService& shuffle_;
+    ClockService& clock_;
+    PowerService& power_;
+    BleService& ble_;
+    BuzzerService& buzzer_;
+    const HardwareStatus& hw_;
+    WifiTimeSyncService& wifi_;
+    bool mpu_verbose_ = false;
+    bool reacting_ = false;
+    NotificationOverlay* notif_overlay_ = nullptr;
+    BatteryService* battery_ = nullptr;
+    const BoardConfig* runtime_config_ = nullptr;
+    uint32_t notif_duration_ms_ = 5000;
+    std::function<void(bool)> buzzer_cb_;
+};
+
+}  // namespace pipo
