@@ -5,14 +5,14 @@
 // overlays render the same as on the device. send_buffer() appends the
 // frame to a file.
 
-#include "leor/display_backend.hpp"
+#include "pipo/display_backend.hpp"
 #include "u8g2.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
-namespace leor {
+namespace pipo {
 
 class SimDisplayBackend final : public DisplayBackend {
  public:
@@ -24,7 +24,7 @@ class SimDisplayBackend final : public DisplayBackend {
     u8g2_SetFont(&u8g2_, u8g2_font_6x10_tf);
   }
 
-  bool init(const DisplayConfig&) override { return true; }
+  bool init(const DisplayPanel&) override { return true; }
   int width() const override { return 128; }
   int height() const override { return 64; }
   void clear() override { u8g2_ClearBuffer(&u8g2_); }
@@ -142,4 +142,4 @@ class SimDisplayBackend final : public DisplayBackend {
   int frames_ = 0;
 };
 
-}  // namespace leor
+}  // namespace pipo

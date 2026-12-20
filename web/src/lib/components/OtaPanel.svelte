@@ -127,7 +127,7 @@
         </svg>
         <span class="leading-relaxed">
             Select <code class="bg-bento-yellow px-1 border border-bento-border rounded">.bin</code> from the build output
-            (<code class="bg-bento-yellow px-1 border border-bento-border rounded">sketch/Leor.ino.bin</code>).
+            (<code class="bg-bento-yellow px-1 border border-bento-border rounded">sketch/Pipo.ino.bin</code>).
             The device restarts automatically.
             Rollback is automatic if the new firmware fails to boot.
         </span>

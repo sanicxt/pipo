@@ -1,10 +1,10 @@
-# Leor Web Dashboard
+# Pipo Web Dashboard
 
-SvelteKit dashboard for controlling the Leor ESP32 companion over Web Bluetooth.
+SvelteKit dashboard for controlling the Pipo ESP32 companion over Web Bluetooth.
 
 ## Features
 
-- Connect to Leor from a BLE-supported browser
+- Connect to Pipo from a BLE-supported browser
 - Tune eye, breathing, gesture, and display settings
 - Control the OLED clock mode
 - Sync the clock from browser time

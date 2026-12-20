@@ -1,4 +1,4 @@
-// Host simulator for the Leor face engine.
+// Host simulator for the Pipo face engine.
 //
 //   face_sim <scenario> <out.bin> [depth 0-100] [transition 0-4] [edges 0-2]
 //
@@ -8,7 +8,7 @@
 // morph:<from>,<to>, bench.
 // Labelled frames are listed in out.bin.labels ("<frame> <name>").
 
-#include "leor/mochi_eyes_engine.hpp"
+#include "pipo/mochi_eyes_engine.hpp"
 #include "sim_backend.hpp"
 
 #include <cstdio>
@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-using namespace leor;
+using namespace pipo;
 
 namespace {
 

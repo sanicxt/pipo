@@ -13,9 +13,9 @@
 //   render.py out.bin out --labeled
 // gives a captioned contact sheet.
 
-#include "leor/face_pose.hpp"
-#include "leor/face_raster.hpp"
-#include "leor/face_shapes.hpp"
+#include "pipo/face_pose.hpp"
+#include "pipo/face_raster.hpp"
+#include "pipo/face_shapes.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-using namespace leor;
+using namespace pipo;
 
 namespace {
 

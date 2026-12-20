@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "leor",
+      "name": "pipo",
       "dependencies": {
         "@tensorflow/tfjs": "^4.22.0",
         "class-variance-authority": "^0.7.1",

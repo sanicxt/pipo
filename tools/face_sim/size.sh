@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Linked flash/RAM size of the face engine, plus line counts.
 #
-#   tools/face_sim/size.sh          # read the current build/leor_idf.map
+#   tools/face_sim/size.sh          # read the current build/pipo_idf.map
 #   tools/face_sim/size.sh build    # run idf.py build first
 #
 # Needs ESP-IDF on PATH (source export.sh). Restores sdkconfig after a
@@ -16,18 +16,18 @@ if [ "${1:-}" = build ]; then
 fi
 
 printf '%-28s %8s %8s %8s %8s\n' object total code rodata ram
-python -m esp_idf_size --format csv --files build/leor_idf.map 2>/dev/null |
+python -m esp_idf_size --format csv --files build/pipo_idf.map 2>/dev/null |
   awk -F'","' '/mochi_eyes_engine|face_raster|face_shapes/ && !seen[$1]++ {
     gsub(/"/, "", $1); printf "%-28s %8d %8d %8d %8d\n", $1, $2, $7, $12, $3
     t += $2; c += $7; r += $12; m += $3 }
     END { printf "%-28s %8d %8d %8d %8d\n", "TOTAL", t, c, r, m }'
 
 echo
-wc -l components/leor_core/src/mochi_eyes_engine.cpp \
-      components/leor_core/include/leor/mochi_eyes_engine.hpp \
-      components/leor_core/src/face_raster.cpp \
-      components/leor_core/src/face_shapes.cpp \
-      components/leor_core/include/leor/face_shapes.hpp \
-      components/leor_core/include/leor/face_raster.hpp \
-      components/leor_core/include/leor/face_pose.hpp \
-      components/leor_core/include/leor/spring.hpp
+wc -l components/pipo_core/src/mochi_eyes_engine.cpp \
+      components/pipo_core/include/pipo/mochi_eyes_engine.hpp \
+      components/pipo_core/src/face_raster.cpp \
+      components/pipo_core/src/face_shapes.cpp \
+      components/pipo_core/include/pipo/face_shapes.hpp \
+      components/pipo_core/include/pipo/face_raster.hpp \
+      components/pipo_core/include/pipo/face_pose.hpp \
+      components/pipo_core/include/pipo/spring.hpp

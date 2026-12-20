@@ -144,7 +144,7 @@
             <div class="mb-4">
                 <h3 class="text-zinc-500 text-[10px] font-bold tracking-[0.2em] uppercase">About</h3>
             </div>
-            <p>Leor Robot Control v1.0.0</p>
+            <p>Pipo Robot Control v1.0.0</p>
             <p>Built with SvelteKit & Web Bluetooth</p>
         </div>
     </main>

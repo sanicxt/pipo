@@ -1,4 +1,4 @@
-#include "leor/application.hpp"
+#include "pipo/application.hpp"
 
 #include "esp_ota_ops.h"
 #include "esp_log.h"
@@ -6,11 +6,11 @@
 #include "freertos/task.h"
 
 extern "C" void app_main(void) {
-    static const char* kTag = "leor_main";
-    static leor::Application app;
+    static const char* kTag = "pipo_main";
+    static pipo::Application app;
 
     ESP_ERROR_CHECK(app.start());
-    ESP_LOGI(kTag, "Leor ESP-IDF skeleton started");
+    ESP_LOGI(kTag, "Pipo started");
 
     const esp_partition_t* running = esp_ota_get_running_partition();
     esp_ota_img_states_t state;

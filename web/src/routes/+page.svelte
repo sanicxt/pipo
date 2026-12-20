@@ -51,7 +51,7 @@
   onMount(() => {
     // Default to the light cream look. Dark is opt-in via the toggle, persisted
     // in localStorage; the OS color scheme is intentionally ignored.
-    const saved = localStorage.getItem("leor-theme");
+    const saved = localStorage.getItem("pipo-theme");
     isDarkMode = saved === "dark";
     document.documentElement.classList.toggle("dark", isDarkMode);
     document.documentElement.classList.toggle("light", !isDarkMode);
@@ -61,7 +61,7 @@
     isDarkMode = !isDarkMode;
     document.documentElement.classList.toggle("dark", isDarkMode);
     document.documentElement.classList.toggle("light", !isDarkMode);
-    localStorage.setItem("leor-theme", isDarkMode ? "dark" : "light");
+    localStorage.setItem("pipo-theme", isDarkMode ? "dark" : "light");
   }
 
   async function handleConnect() {
@@ -90,7 +90,7 @@
 </script>
 
 <svelte:head>
-  <title>Leor OS</title>
+  <title>Pipo OS</title>
 </svelte:head>
 
 <div class="min-h-screen bg-paper text-ink font-sans selection:bg-bento-pink overflow-x-hidden">
@@ -129,7 +129,7 @@
              </svg>
           </div>
           <div>
-            <h1 class="font-display text-2xl sm:text-3xl uppercase tracking-tight leading-none mb-1">Leor OS</h1>
+            <h1 class="font-display text-2xl sm:text-3xl uppercase tracking-tight leading-none mb-1">Pipo OS</h1>
             <div class="flex items-center gap-2">
               {#if getConnected()}
                 <span class="w-2.5 h-2.5 sm:w-3 sm:h-3 bg-bento-green border-2 border-bento-border rounded-full animate-pulse-scale"></span>
