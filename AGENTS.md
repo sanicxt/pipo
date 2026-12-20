@@ -5,16 +5,16 @@ repository. `CLAUDE.md` points here.
 
 ## Project
 
-Leor is a desk companion bot: an ESP32-C3 driving a 128x64 mono OLED
+Pipo is a desk companion bot: an ESP32-C3 driving a 128x64 mono OLED
 (SSD1306/SH1106 over I2C via u8g2), an MPU6050 IMU and a touch sensor. It is
 controlled over BLE from a SvelteKit Web Bluetooth dashboard.
 
 | Path | What |
 |---|---|
 | `main/app_main.cpp` | Entry point; main loop calls `Application::tick()` every 33 ms |
-| `components/leor_core/` | All firmware logic (namespace `leor`, headers in `include/leor/`) |
-| `components/leor_core/src/command_router.cpp` | Every BLE text command and settings key |
-| `components/leor_core/src/mochi_eyes_engine.cpp` | Face engine: expressions, transitions, effects |
+| `components/pipo_core/` | All firmware logic (namespace `pipo`, headers in `include/pipo/`) |
+| `components/pipo_core/src/command_router.cpp` | Every BLE text command and settings key |
+| `components/pipo_core/src/mochi_eyes_engine.cpp` | Face engine: expressions, transitions, effects |
 | `face_raster` / `face_shapes` / `face_pose` / `spring` | Engine building blocks: scanline rasteriser with dither fills, parametric eye and mouth shapes, 3D head projection, damped springs |
 | `web/` | SvelteKit dashboard (Web Bluetooth); `web/src/lib/ble.svelte.ts` holds device state |
 | `tools/face_sim/` | Host simulator for the face engine (see below) |
@@ -61,6 +61,8 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   `pick:<expr>[=<mouth>],...`, `morph:<from>,<to>`, `ftime`, `bench`.
   Run one with `build/face_sim/face_sim <scenario> out.bin [depth] [style] [edges]`,
   then `render.py out.bin out [--labeled]`.
+- `ui_sim boot|sleep|menu|clock out.bin` renders the boot, menu and clock screens
+  (`ui_screens.cpp`); render with `render.py` like the face scenarios.
 - `eye_lab` renders eye/mouth parameter sets straight through `face_shapes`
   for tuning shapes (see the header comment in `eye_lab.cpp`).
 - A refactor must report "same" for every regression case. For intended
@@ -70,7 +72,8 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
 
 ## Engine notes
 
-- The ESP32-C3 has no FPU and runs at 80 MHz; floats are soft-float. Keep
+- The ESP32-C3 has no FPU; battery boards run at 80 MHz (160 MHz on USB,
+  see `has_battery`), so budget for 80 MHz. Floats are soft-float. Keep
   per-frame trig and sqrt to a minimum, and prefer tables and integer maths
   in hot loops.
 - The main task stack is 8 KB. Avoid large stack arrays in the engine.
@@ -86,10 +89,18 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
 - C++17, `#pragma once`, Google-ish style, snake_case public API on the
   engine (older camelCase names are kept for compatibility).
 - Comments explain why, not what.
+- Board hardware (panel, pins, touch, power rail, buzzer, battery) lives in
+  board profiles in `src/boards.cpp` (`BoardConfig` fields in
+  `include/pipo/config.hpp`). A device claims its board id once (NVS
+  `board`, see `boards.hpp`) and keeps it across OTA, so every firmware must
+  keep every existing profile and never renumber a `BoardId`. `pipo-v1` is
+  the default board; `src/board_custom.cpp` is the user-editable `custom` profile (steps in
+  README, "Custom hardware"). BLE reports hardware read-only (`hw:status`,
+  sync `hardware.props`) and must never change it.
 - New commands or settings need: `command_router.cpp`, the NVS load in
   `application.cpp` if persisted, the sync JSON, `API.md`, and the dashboard
   (`ble.svelte.ts` plus the relevant component).
 - Commit messages are semantic (`feat:`, `fix:`, `perf:`, `chore:`).
   **Do not add AI co-author or attribution lines.**
-- Only commit or push when asked. Never commit `components/leor_core/src/tt.txt`
+- Only commit or push when asked. Never commit `components/pipo_core/src/tt.txt`
   (a private notes file) or `.cache/`.
