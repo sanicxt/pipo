@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version as appVersion } from '../../../../package.json';
   import RefreshCw from 'lucide-svelte/icons/refresh-cw';
   import Eye from 'lucide-svelte/icons/eye';
   import EyeOff from 'lucide-svelte/icons/eye-off';
@@ -464,7 +465,7 @@
       <div class="space-y-0.5">
         <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 type-small text-ink-muted">
           <span class="text-ink font-semibold">Pipo Control</span>
-          <span>v0.1.0</span>
+          <span>v{appVersion}</span>
         </div>
         <p class="text-[12px] leading-4 text-ink-muted">Made for your desk buddy</p>
       </div>
