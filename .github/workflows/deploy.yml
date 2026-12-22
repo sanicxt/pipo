@@ -91,6 +91,13 @@ jobs:
     name: Android APK (aarch64)
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # Prebuilt Android SDK (platforms, build-tools, JDKs, Gradle); pinned so a
+    # new image can't change the build underneath a tag.
+    container:
+      image: mobiledevops/android-sdk-image:37.0.0
+    env:
+      # The image defaults to JDK 25; the Android Gradle setup is tested on 21.
+      JAVA_HOME: /usr/lib/jvm/jdk-21
 
     steps:
       - name: Checkout
@@ -101,16 +108,8 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android platform and NDK
+      # The image ships the SDK but not the NDK, which Rust needs to cross-compile.
+      - name: Install Android NDK
         run: |
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-37" "ndk;28.2.13676358"
