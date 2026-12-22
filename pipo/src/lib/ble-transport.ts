@@ -898,10 +898,79 @@ class WebBleTransport implements BleTransport {
   }
 }
 
+export interface BluetoothSupportIssue {
+  kind: 'insecure-context' | 'chromium-disabled' | 'unsupported-browser';
+  title: string;
+  message: string;
+}
+
+export function getBluetoothSupportIssue(): BluetoothSupportIssue {
+  if (typeof window !== 'undefined' && !window.isSecureContext) {
+    return {
+      kind: 'insecure-context',
+      title: 'Secure connection required',
+      message: 'Web Bluetooth only works over HTTPS or localhost.',
+    };
+  }
+
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & {
+          brave?: unknown;
+          userAgentData?: { brands?: Array<{ brand: string }> };
+        })
+      : null;
+  const brands = nav?.userAgentData?.brands?.map((b) => b.brand.toLowerCase()) ?? [];
+  const isBrave =
+    Boolean(nav?.brave) ||
+    brands.some((b) => b.includes('brave')) ||
+    /\bbrave\b/i.test(ua);
+  const isFirefox = /\bfirefox\b|\bfxios\b/i.test(ua);
+  const isChromium =
+    !isFirefox &&
+    (isBrave ||
+      brands.some((b) =>
+        b.includes('chromium') ||
+        b.includes('google chrome') ||
+        b.includes('microsoft edge') ||
+        b.includes('opera') ||
+        b.includes('vivaldi'),
+      ) ||
+      /\b(chrome|chromium|crios|edg|opr|opera|vivaldi)\b/i.test(ua));
+
+  if (isBrave) {
+    return {
+      kind: 'chromium-disabled',
+      title: 'Web Bluetooth is turned off',
+      message:
+        'Brave disables Web Bluetooth by default. Enable it at brave://flags/#enable-web-bluetooth, then reload.',
+    };
+  }
+
+  if (isChromium) {
+    return {
+      kind: 'chromium-disabled',
+      title: 'Web Bluetooth is turned off',
+      message:
+        'Your Chromium browser supports Web Bluetooth, but it appears disabled. Enable Web Bluetooth in browser settings or chrome://flags/#enable-web-bluetooth, then reload.',
+    };
+  }
+
+  return {
+    kind: 'unsupported-browser',
+    title: "Browser doesn't support Web Bluetooth",
+    message:
+      "Firefox and Safari don't support Web Bluetooth. Open Pipo in Chrome, Edge, or Brave (with Web Bluetooth enabled), or use the Android app.",
+  };
+}
+
 class UnsupportedBleTransport implements BleTransport {
   readonly isMock = false;
-  readonly message =
-    "This browser doesn't support Web Bluetooth. Open Pipo in Chrome or Edge, or install the Linux or Android app.";
+
+  private get message(): string {
+    return getBluetoothSupportIssue().message;
+  }
 
   async checkAvailability(): Promise<BleAvailability> {
     return {
