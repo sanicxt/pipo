@@ -8,7 +8,7 @@ repository. `CLAUDE.md` points here.
 Pipo is a desk companion bot: an ESP32-C3 driving a 128x64 mono OLED
 (SSD1306/SH1106 over I2C via u8g2), an MPU6050/MPU6500 IMU and a touch
 sensor. It is controlled over BLE from the companion app in `pipo/`
-(SvelteKit + Tauri: Web Bluetooth on GitHub Pages, desktop, Android).
+(ReactLynx: Web Bluetooth on GitHub Pages, and an Android APK).
 
 | Path | What |
 |---|---|
@@ -18,10 +18,12 @@ sensor. It is controlled over BLE from the companion app in `pipo/`
 | `components/pipo_core/src/mochi_eyes_engine.cpp` | Face engine: expressions, transitions, effects |
 | `face_raster` / `face_shapes` / `face_pose` / `spring` | Engine building blocks: scanline rasteriser with dither fills, parametric eye and mouth shapes, 3D head projection, damped springs |
 | `components/pipo_core/src/boards.cpp` | Board profiles (all hardware); `board_custom.cpp` is the user-editable one |
-| `pipo/` | Companion app: SvelteKit 5 + Tauri 2. `src/lib/ble.svelte.ts` holds device state, `src/lib/ble-transport.ts` the Web Bluetooth / native / mock transports, `src/lib/components/tabs/` the Face, Moves, Clock and Device tabs |
+| `pipo/` | Companion app: ReactLynx + Rspeedy. `src/lib/device.ts` holds device state and commands, `src/lib/transport.ts` the native and mock transports, `src/components/tabs/` the Face, Moves, Clock and Device tabs, `src/native.d.ts` the host contract |
 | `pipo/src/lib/oled-renderer.ts` | TypeScript port of the face engine for the app's live OLED mirror |
-| `pipo/src-tauri/` | Rust shell; Android notification forwarding lives under `gen/android` |
+| `pipo/web/` | Web host: `<lynx-view>` page, Web Bluetooth (`src/web-ble.ts`), PWA manifest and service worker (`public/`) |
+| `pipo/android/` | Android host (Kotlin, LynxView): BLE GATT queue, `PipoHost`, notification forwarding |
 | `tools/face_sim/` | Host simulator for the face engine (see below) |
+| `components/pipo_core/src/gesture_classifier.cpp` | Hardware-free gesture classifier; `gesture_service.cpp` feeds it IMU and touch samples. Host test: `tools/gesture_sim/test.sh` (synthetic motion traces; add a case before tuning) |
 | `API.md` | BLE command reference; keep it in sync with `command_router.cpp` |
 
 ## Build
@@ -45,21 +47,33 @@ Companion app (bun only, never npm/npx):
 
 ```sh
 cd pipo && bun install
-bun run check          # 0 errors today (10 warnings); add no new ones
-bun run build:pages    # static site, as CI builds it for GitHub Pages
-bun run dev            # browser preview; add ?mock=1 for a fake device
-bun run tauri dev      # desktop; bun run tauri android build --apk for Android
+bun run check          # TypeScript; 0 errors
+bun run build          # dist/main.lynx.bundle + dist/main.web.bundle
+bun run build:web      # static site in dist-web/, as CI builds it for GitHub Pages
+bunx rsbuild preview -c web/rsbuild.config.ts   # http://localhost:3001, add ?mock=1 for a fake device
+bun run android        # bundle + debug APK (JDK 21, Android SDK)
 ```
+
+- Lynx is not a browser: text goes in `<text>`, scrolling needs
+  `<scroll-view>`, and native modules may only be called from effects and
+  event handlers. The web and Android hosts implement the same contract
+  (`src/native.d.ts`); change both when it changes.
 
 - `bun install` can rewrite `pipo/bun.lock`; do not commit that unless
   dependencies changed on purpose.
 - CI (`.github/workflows/deploy.yml`): every push to `main` runs `bun run
   check`, deploys the site, builds the firmware (ESP-IDF v6.1.1) and the
-  Android APK (in `mobiledevops/android-sdk-image`), then tags the commit and
-  publishes a GitHub Release with the APK and firmware. The version is the
+  Android APK (Gradle in `mobiledevops/android-sdk-image`), then tags the commit and
+  publishes a GitHub Release with the APK and the firmware as `-ota.bin`
+  (app image), `-full.bin` (merged, flash at 0x0) and a zip of the parts. The version is the
   latest `vX.Y.Z` tag plus one patch, or `pipo/package.json` if that is
   higher, so bump `package.json` for a minor or major release. Pushing a
-  `v*` tag by hand builds and releases that version.
+  `v*` tag by hand builds and releases that version. CI writes the version
+  to `version.txt` before the firmware build, so ESP-IDF stamps it into the
+  app image; Pipo reports it as `fw` in the sync JSON and `ver`, and the app's
+  update checker (`pipo/src/lib/updates.ts`) compares it with the latest
+  release. Local builds report `git describe`. The Pages site also carries
+  the matching `firmware/pipo-esp32c3-ota.bin` for the web app's updater.
 
 ## Face simulator (`tools/face_sim/`)
 
@@ -78,8 +92,8 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   `pick:<expr>[=<mouth>],...`, `morph:<from>,<to>`, `ftime`, `bench`.
   Run one with `build/face_sim/face_sim <scenario> out.bin [depth] [style] [edges]`,
   then `render.py out.bin out [--labeled]`.
-- `ui_sim boot|sleep|menu|clock out.bin` renders the boot, sleep, menu and clock screens
-  (`ui_screens.cpp`); render with `render.py` like the face scenarios.
+- `ui_sim boot|sleep|menu|clock|notify out.bin` renders the boot, sleep, menu, clock and
+  notification screens (`ui_screens.cpp`); render with `render.py` like the face scenarios.
 - `eye_lab` renders eye/mouth parameter sets straight through `face_shapes`
   for tuning shapes (see the header comment in `eye_lab.cpp`).
 - A refactor must report "same" for every regression case. For intended
@@ -115,14 +129,18 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   `include/pipo/config.hpp`). A device claims its board id once (NVS
   `board`, see `boards.hpp`) and keeps it across OTA, so every firmware must
   keep every existing profile and never renumber a `BoardId`. `pipo-v1` is
-  the default board; `src/board_custom.cpp` is the user-editable `custom`
-  profile (steps in README, "Board profiles & custom hardware"). BLE reports
+  the default board; `leor-legacy` is the original Leor, which a release
+  claims on its own when it finds pre-profile Leor settings in NVS
+  (`first_boot_board()` in `application.cpp`). `src/board_custom.cpp` is the
+  user-editable `custom` profile (steps in README, "Board profiles & custom
+  hardware"). `-DPIPO_FIRST_BOOT_BOARD=<BoardId>` picks the first-boot board
+  for a USB build. BLE reports
   hardware read-only (`hw:status`, sync `hardware.props`) and must never
   change it.
 - New commands or settings need: `command_router.cpp`, the NVS load in
   `application.cpp` if persisted, the sync JSON, `API.md`, and the app
-  (`pipo/src/lib/ble.svelte.ts`, the mock in `ble-transport.ts`, and the
-  relevant tab in `pipo/src/lib/components/tabs/`).
+  (`pipo/src/lib/device.ts`, the mock in `transport.ts`, and the relevant
+  tab in `pipo/src/components/tabs/`).
 - Commit messages are semantic (`feat:`, `fix:`, `perf:`, `chore:`).
   **Do not add AI co-author or attribution lines.**
 - Only commit or push when asked. Never commit `components/pipo_core/src/tt.txt`
