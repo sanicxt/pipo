@@ -2,7 +2,6 @@ import { bleState, logActivity, sendCommand } from './ble.svelte';
 import {
   hasAndroidNotificationBridge,
   isNotificationAccessEnabled,
-  isMobilePlatform,
 } from './platform';
 import { getStoredValue, setStoredValue } from './store';
 import { showToast } from './toast.svelte';
@@ -43,7 +42,7 @@ export const notifState = $state({
 let listenerInstalled = false;
 
 export function refreshNotificationAccess() {
-  notifState.supported = hasAndroidNotificationBridge() || isMobilePlatform();
+  notifState.supported = hasAndroidNotificationBridge();
   notifState.accessGranted = hasAndroidNotificationBridge()
     ? isNotificationAccessEnabled()
     : false;
@@ -68,7 +67,7 @@ export async function updateNotificationPref<K extends keyof NotificationPrefs>(
 }
 
 async function handleIncoming(payload: IncomingAndroidNotif) {
-  if (!payload?.command) return;
+  if (!hasAndroidNotificationBridge() || !payload?.command) return;
   if (!notifState.enabled || !bleState.connected || bleState.otaRunning) return;
 
   if (payload.type === 'msg' && !notifState.messages) return;
@@ -112,7 +111,7 @@ export async function initNotificationForwarding() {
 }
 
 export async function sendTestMessage() {
-  if (!bleState.connected) return;
+  if (!hasAndroidNotificationBridge() || !bleState.connected) return;
   await sendCommand('notify:msg:mochi|Hi! Pipo says hello');
   notifState.lastForwarded = 'Test message sent';
   logActivity('Test notification sent', 'device');
@@ -120,7 +119,7 @@ export async function sendTestMessage() {
 }
 
 export async function sendTestCall() {
-  if (!bleState.connected) return;
+  if (!hasAndroidNotificationBridge() || !bleState.connected) return;
   await sendCommand('notify:call:phone|Bestie');
   notifState.lastForwarded = 'Test call · Bestie';
   logActivity('Test call sent', 'device');
@@ -128,7 +127,7 @@ export async function sendTestCall() {
 }
 
 export async function sendDismissCall() {
-  if (!bleState.connected) return;
+  if (!hasAndroidNotificationBridge() || !bleState.connected) return;
   await sendCommand('notify:call:end');
   notifState.lastForwarded = 'Call dismissed';
   logActivity('Call dismissed', 'device');

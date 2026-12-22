@@ -898,12 +898,74 @@ class WebBleTransport implements BleTransport {
   }
 }
 
+class UnsupportedBleTransport implements BleTransport {
+  readonly isMock = false;
+  readonly message =
+    "This browser doesn't support Web Bluetooth. Open Pipo in Chrome or Edge, or install the Linux or Android app.";
+
+  async checkAvailability(): Promise<BleAvailability> {
+    return {
+      ok: false,
+      adapterState: 'Unknown',
+      permissionsGranted: true,
+      reason: 'unsupported',
+      message: this.message,
+    };
+  }
+
+  async requestPermissions(): Promise<boolean> {
+    return false;
+  }
+
+  async enableBluetooth(): Promise<void> {}
+
+  async scan(): Promise<void> {
+    throw new Error(this.message);
+  }
+
+  async stopScan(): Promise<void> {}
+
+  async connect(): Promise<void> {
+    throw new Error(this.message);
+  }
+
+  async disconnect(): Promise<void> {}
+
+  async write(): Promise<void> {
+    throw new Error(this.message);
+  }
+
+  async subscribe(): Promise<void> {
+    throw new Error(this.message);
+  }
+
+  async unsubscribe(): Promise<void> {}
+
+  onDisconnect(): () => void {
+    return () => {};
+  }
+
+  async mtu(): Promise<number> {
+    return 23;
+  }
+
+  async hasService(): Promise<boolean> {
+    return false;
+  }
+}
+
 let transportInstance: BleTransport | null = null;
 let usingWebBt = false;
+let unsupportedBt = false;
 
 export function isWebBluetoothTransport(): boolean {
   getBleTransport();
   return usingWebBt;
+}
+
+export function isBluetoothUnsupported(): boolean {
+  getBleTransport();
+  return unsupportedBt;
 }
 
 export function getBleTransport(): BleTransport {
@@ -912,16 +974,20 @@ export function getBleTransport(): BleTransport {
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mock') === '1';
   if (forceMock) {
     usingWebBt = false;
+    unsupportedBt = false;
     transportInstance = new MockBleTransport();
   } else if (isTauriRuntime()) {
     usingWebBt = false;
+    unsupportedBt = false;
     transportInstance = new BlecTransport();
   } else if (typeof navigator !== 'undefined' && 'bluetooth' in navigator) {
     usingWebBt = true;
+    unsupportedBt = false;
     transportInstance = new WebBleTransport();
   } else {
     usingWebBt = false;
-    transportInstance = new MockBleTransport();
+    unsupportedBt = true;
+    transportInstance = new UnsupportedBleTransport();
   }
   return transportInstance;
 }

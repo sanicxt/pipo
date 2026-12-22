@@ -1,8 +1,9 @@
-name: Build Firmware, Desktop Packages, and Deploy Web
+name: Build and Deploy Pipo
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -11,11 +12,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   web-build:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -46,119 +48,19 @@ jobs:
         with:
           path: pipo/build
 
-  linux-build:
-    name: Linux Packages (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-22.04
-          - arch: arm64
-            runner: ubuntu-22.04-arm
-    runs-on: ${{ matrix.runner }}
+  deploy-web:
+    runs-on: ubuntu-latest
+    needs: [web-build]
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: pipo/src-tauri -> target
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libdbus-1-dev \
-            libssl-dev \
-            libudev-dev \
-            xdg-utils \
-            file
-
-      - name: Install frontend dependencies
-        working-directory: pipo
-        run: bun install --frozen-lockfile
-
-      - name: Build DEB, RPM, and AppImage
-        working-directory: pipo
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: bun run tauri build --bundles deb,rpm,appimage
-
-      - name: Upload DEB, RPM, and AppImage
-        uses: actions/upload-artifact@v4
-        with:
-          name: pipo-linux-${{ matrix.arch }}
-          path: |
-            pipo/src-tauri/target/release/bundle/deb/*.deb
-            pipo/src-tauri/target/release/bundle/rpm/*.rpm
-            pipo/src-tauri/target/release/bundle/appimage/*.AppImage
-          if-no-files-found: error
-
-      - name: Upload binary for Flatpak
-        uses: actions/upload-artifact@v4
-        with:
-          name: pipo-bin-${{ matrix.arch }}
-          path: pipo/src-tauri/target/release/pipo
-          retention-days: 1
-          if-no-files-found: error
-
-  flatpak-build:
-    name: Flatpak (${{ matrix.flatpak_arch }})
-    needs: [linux-build]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - flatpak_arch: x86_64
-            linux_arch: x86_64
-            runner: ubuntu-24.04
-          - flatpak_arch: aarch64
-            linux_arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
-      options: --privileged
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download compiled binary
-        uses: actions/download-artifact@v4
-        with:
-          name: pipo-bin-${{ matrix.linux_arch }}
-          path: pipo/flatpak
-
-      - name: Mark binary executable
-        run: chmod +x pipo/flatpak/pipo
-
-      - name: Build Flatpak bundle
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          bundle: pipo-${{ matrix.flatpak_arch }}.flatpak
-          manifest-path: pipo/flatpak/com.sanic.pipo.yml
-          arch: ${{ matrix.flatpak_arch }}
-          build-bundle: true
-          cache: true
-          cache-key: flatpak-builder-${{ matrix.flatpak_arch }}-${{ hashFiles('pipo/flatpak/com.sanic.pipo.yml') }}
-          upload-artifact: true
-          artifact-name: pipo-flatpak-${{ matrix.flatpak_arch }}
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
 
   firmware-build:
     runs-on: ubuntu-latest
@@ -185,17 +87,86 @@ jobs:
             build/partition_table/partition-table.bin
             build/*.bin
 
-  deploy-web:
+  android-build:
+    name: Android APK (aarch64)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    needs: [web-build]
-    # Only deploy pages if building the main branch or a manual workflow trigger
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pipo/src-tauri -> target
+
+      - name: Install frontend dependencies
+        working-directory: pipo
+        run: bun install --frozen-lockfile
+
+      - name: Configure release signing (if secrets are set)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > pipo/src-tauri/gen/android/release.keystore
+            cat > pipo/src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=$KEYSTORE_PASS
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASS
+          EOF
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No Android signing secrets configured; building debug-signed APK."
+          fi
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: pipo
+        run: bun run tauri android build --apk --target aarch64
+
+      - name: Build debug-signed APK (fallback when unsigned)
+        if: steps.signing.outputs.signed != 'true'
+        working-directory: pipo
+        run: bun run tauri android build --debug --apk --target aarch64
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipo-android-aarch64
+          path: |
+            pipo/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
+            pipo/src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
+          if-no-files-found: error

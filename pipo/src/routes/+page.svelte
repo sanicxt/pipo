@@ -31,6 +31,7 @@
   } from '$lib/store';
   import { setSystemBarTheme, triggerHaptic } from '$lib/platform';
   import { initNotificationForwarding, refreshNotificationAccess } from '$lib/notifications.svelte';
+  import { isBluetoothUnsupported } from '$lib/ble-transport';
   import { showToast } from '$lib/toast.svelte';
 
   let activeTab = $state<TabId>('face');
@@ -40,6 +41,7 @@
   let systemDark = $state(false);
   let isDesktop = $state(false);
   let mainScrollEl = $state<HTMLElement | undefined>();
+  const btUnsupported = isBluetoothUnsupported();
 
   // Signature wake-up moment on connect (~700ms)
   let wasConnected = false;
@@ -240,10 +242,15 @@
             </p>
           </div>
 
-          {#if bleState.adapterState === 'Off'}
+          {#if btUnsupported}
+            <StatusBanner
+              tone="info"
+              message="Firefox and Safari don't support Web Bluetooth. Open Pipo in Chrome or Edge, or use the Linux or Android app."
+            />
+          {:else if bleState.adapterState === 'Off'}
             <StatusBanner tone="error" message="Bluetooth is off. Turn it on to find Pipo." />
           {:else if bleState.connectError}
-            <StatusBanner tone="error" message="Couldn't reach Pipo. Move closer and try again." />
+            <StatusBanner tone="error" message={bleState.connectError} />
           {/if}
 
           <PillButton
@@ -253,7 +260,7 @@
             disabled={bleState.connecting}
             onclick={() => (scanOpen = true)}
           >
-            {bleState.connecting ? 'Connecting…' : 'Find Pipo'}
+            {btUnsupported ? 'More options' : bleState.connecting ? 'Connecting…' : 'Find Pipo'}
           </PillButton>
         </Card>
       </div>
