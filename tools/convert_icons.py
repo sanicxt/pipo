@@ -7,7 +7,7 @@ Pipeline:
     → 1-bit threshold (dither=off) → pack bits MSB-first → inline constexpr C array
 
 Usage:
-    python3 tools/convert_icons.py --input assets/icons --output components/leor_core/include/leor/icons
+    python3 tools/convert_icons.py --input assets/icons --output components/pipo_core/include/pipo/icons
 """
 
 import argparse
@@ -119,13 +119,13 @@ def generate_header(name: str, bitmap: bytes, size: int = 16) -> str:
 #pragma once
 #include <cstdint>
 
-namespace leor::icons {{
+namespace pipo::icons {{
 inline constexpr int {name}_w = {size};
 inline constexpr int {name}_h = {size};
 inline constexpr uint8_t {name}[] = {{
 {body}
 }};
-}}  // namespace leor::icons
+}}  // namespace pipo::icons
 """
 
 

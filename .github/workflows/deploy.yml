@@ -1,4 +1,4 @@
-name: Build Firmware and Deploy Web
+name: Build Firmware, Desktop Packages, and Deploy Web
 
 on:
   push:
@@ -28,11 +28,15 @@ jobs:
           bun-version: latest
 
       - name: Install dependencies
-        working-directory: web
+        working-directory: pipo
         run: bun install --frozen-lockfile
 
-      - name: Build
-        working-directory: web
+      - name: Type check
+        working-directory: pipo
+        run: bun run check
+
+      - name: Build for GitHub Pages
+        working-directory: pipo
         env:
           BASE_PATH: '/${{ github.event.repository.name }}'
         run: bun run build:pages
@@ -40,7 +44,121 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: web/build
+          path: pipo/build
+
+  linux-build:
+    name: Linux Packages (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pipo/src-tauri -> target
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libdbus-1-dev \
+            libssl-dev \
+            libudev-dev \
+            xdg-utils \
+            file
+
+      - name: Install frontend dependencies
+        working-directory: pipo
+        run: bun install --frozen-lockfile
+
+      - name: Build DEB, RPM, and AppImage
+        working-directory: pipo
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: bun run tauri build --bundles deb,rpm,appimage
+
+      - name: Upload DEB, RPM, and AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipo-linux-${{ matrix.arch }}
+          path: |
+            pipo/src-tauri/target/release/bundle/deb/*.deb
+            pipo/src-tauri/target/release/bundle/rpm/*.rpm
+            pipo/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+      - name: Upload binary for Flatpak
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipo-bin-${{ matrix.arch }}
+          path: pipo/src-tauri/target/release/pipo
+          retention-days: 1
+          if-no-files-found: error
+
+  flatpak-build:
+    name: Flatpak (${{ matrix.flatpak_arch }})
+    needs: [linux-build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flatpak_arch: x86_64
+            linux_arch: x86_64
+            runner: ubuntu-24.04
+          - flatpak_arch: aarch64
+            linux_arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download compiled binary
+        uses: actions/download-artifact@v4
+        with:
+          name: pipo-bin-${{ matrix.linux_arch }}
+          path: pipo/flatpak
+
+      - name: Mark binary executable
+        run: chmod +x pipo/flatpak/pipo
+
+      - name: Build Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: pipo-${{ matrix.flatpak_arch }}.flatpak
+          manifest-path: pipo/flatpak/com.sanic.pipo.yml
+          arch: ${{ matrix.flatpak_arch }}
+          build-bundle: true
+          cache: true
+          cache-key: flatpak-builder-${{ matrix.flatpak_arch }}-${{ hashFiles('pipo/flatpak/com.sanic.pipo.yml') }}
+          upload-artifact: true
+          artifact-name: pipo-flatpak-${{ matrix.flatpak_arch }}
 
   firmware-build:
     runs-on: ubuntu-latest
@@ -69,7 +187,7 @@ jobs:
 
   deploy-web:
     runs-on: ubuntu-latest
-    needs: [web-build, firmware-build]
+    needs: [web-build]
     # Only deploy pages if building the main branch or a manual workflow trigger
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
 

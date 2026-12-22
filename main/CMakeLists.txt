@@ -1,2 +1,2 @@
 idf_component_register(SRCS "app_main.cpp"
-                      REQUIRES leor_core)
+                      REQUIRES pipo_core)

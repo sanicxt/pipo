@@ -1,4 +1,4 @@
-# Leor CLI + BLE Command API (ESP-IDF)
+# Pipo CLI + BLE Command API (ESP-IDF)
 
 This is the active command surface for the ESP-IDF firmware in this repository.
 
@@ -21,6 +21,12 @@ This is the active command surface for the ESP-IDF firmware in this repository.
 - `neutral` / `normal` / `reset`
 - `idle`
 - `raised`
+- Eye-shape set: `glee`, `worried`, `focused`, `annoyed`, `skeptic`, `frustrated`,
+  `unimpressed`, `suspicious`, `squint`, `furious`, `scared`, `awe`
+- Eye types: `joy` (closed `^ ^` arcs), `serene` (closed `u u` arcs),
+  `squeeze` (`> <`), `blank` (dot eyes), `sparkle` (big eyes with a glint)
+- `uwu` (cupped eyes, `w` mouth, blush) and `xd` (`> <` eyes, open `D` mouth)
+  turn the eyes themselves into those shapes; `laugh` closes them into `^ ^`
 
 ## Mouth + Actions
 
@@ -45,6 +51,23 @@ This is the active command surface for the ESP-IDF firmware in this repository.
 - `bri=<float>` intensity
 - `brs=<float>` speed
 
+## 3D Face + Transitions
+
+- `depth:` returns the 3D depth; `depth:<0-100>` sets and persists it (NVS `dep`, default 60).
+  0 is the flat face; higher values turn and tilt the head with its gaze, lean it with
+  the IMU, and show dithered side walls on the eyes when the head is turned.
+- `tr:` returns the transition style; `tr:auto|morph|slide|turn|wipe` sets and persists it (NVS `tr`).
+  - `morph`: springy squash & stretch into the new shape
+  - `slide`: the old face slides out as the new one slides in
+  - `turn`: the head turns edge-on and comes back with the new expression
+  - `wipe`: a quick blink hides the swap
+  - `auto`: wipe to/from sleepy, turn between positive and negative moods, slide into
+    side-eye expressions (skeptic, suspicious, unimpressed, annoyed), morph otherwise
+  - Most expressions also get a short wind-up first (duck, rise, glance away or squint).
+- `head:<yaw>,<pitch>,<roll>` adds a manual head offset in degrees (testing); `head:` resets it.
+- `perf:` returns the average and peak render time over the last 5 s.
+- `confused` and `laugh` now play for about 1.2 s / 1.6 s and fade out instead of running forever.
+
 ## Settings Sync (`s:` / `set:`)
 
 - `s:` returns full sync JSON
@@ -55,7 +78,12 @@ Common keys:
 - `ew`, `eh`, `es`, `er`, `mw`
 - `td` touch hold ms
 - `bi`, `gs`, `os`, `ss`
-- `wp` wake pin, `pp` power pin
+- `tr` transition style (0 auto, 1 morph, 2 slide, 3 turn, 4 wipe), `dp` 3D depth 0-100, `ee` eye side edges when the head turns (0 off, 1 dotted, 2 solid; NVS `ee`)
+
+Hardware is not a setting. Pins, the panel type, touch mode, buzzer, power rail and battery are
+fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device stores its board id
+(NVS `board`) on its first boot and keeps it across OTA updates; `board` in `hw:status` names it, and
+`"unknown"` means safe mode (this firmware does not know the stored board, no pins are driven). The old `wp`, `pp`, `tm`, `bm` keys and `display:type=`/`display:addr=` are gone.
 
 ## Gesture Commands
 
@@ -88,8 +116,8 @@ Common keys:
 
 ## Display
 
-- `display:type=sh1106|ssd1306`
-- `display:addr=0x3C|0x3D`
+- The panel itself is fixed in firmware (see `hw:status`); only brightness is set over BLE.
+- `display:contrast=0-255`
 - `display:test`
 - `display:clear`
 - `display:info`
@@ -107,7 +135,12 @@ Common keys:
 - `restart` / `reboot`
 - `help` / `?`
 - `music` — plays Beethoven's "Ode to Joy" on the buzzer
-- `hw:status` — returns a JSON object `{"type":"hw","display":N,"gyro":N,"buzzer":N,"touch":N,"power":N}` where N is 0=present, 1=absent, 2=probe-failed
+- `hw:status` — returns `{"type":"hw","display":N,"gyro":N,"buzzer":N,"touch":N,"power":N,"battery":N,"props":{...}}`.
+  N is 0=present, 1=absent, 2=probe-failed (battery: 1 = not fitted on this build, 2 = fitted but no cell seen at boot).
+  `props` are the read-only properties of the board profile (`boards.cpp`, fields in `config.hpp`); pins are GPIO numbers, -1 = not fitted; `battery` 1 = runs from a cell (power saving on), 0 = USB powered:
+  `{"board":"pipo-v1","panel":"sh1106","addr":"0x3C","w":128,"h":64,"sda":10,"scl":7,"imu":"MPU-6500","touch_mode":"fixed","touch_pin":3,"power_rail_pin":0,"buzzer_pin":4,"status_led_pin":-1,"battery_adc_pin":1,"battery":1,"battery_divider_ratio":2.00}`.
+  The same object is in the sync JSON under `hardware.props`.
+- `bat` — battery status: `bat:87% mv=3990 pin=1`, `bat:none pin=1 mv=12` (enabled, no cell on the pin) or `bat:off` (no gauge on this board; set in the board profile, not over BLE). The sync JSON carries `"battery":{"on":0|1,"mv":N,"pct":N}` (`pct` -1 = unknown)
 - `wifi:ssid=<ssid>` — stores the WiFi SSID in NVS (used for time sync)
 - `wifi:pass=<password>` — stores the WiFi password in NVS
 - `wifi:sync` — one-shot WiFi connect + NTP sync (pool.ntp.org), sets the clock, then disconnects WiFi

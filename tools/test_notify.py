@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BLE Notification Test Script for Leor ESP32 Companion Robot.
+BLE Notification Test Script for Pipo ESP32 Companion Robot.
 
 Usage:
     # Interactive mode
@@ -48,7 +48,7 @@ def status_handler(sender: int, data: bytearray) -> None:
 
 
 async def find_device(timeout: int = 10) -> str | None:
-    print(f"Scanning for Leor devices (timeout={timeout}s)...")
+    print(f"Scanning for Pipo devices (timeout={timeout}s)...")
 
     scanner = BleakScanner()
     await scanner.start()
@@ -58,7 +58,7 @@ async def find_device(timeout: int = 10) -> str | None:
     found = []
     for addr, dev in scanner.discovered_devices_and_advertisement_data.items():
         d, adv = dev
-        if d.name and "Leor" in d.name:
+        if d.name and "Pipo" in d.name:
             found.append(d)
         elif hasattr(adv, "service_uuids") and SERVICE_UUID in adv.service_uuids:
             found.append(d)
@@ -69,7 +69,7 @@ async def find_device(timeout: int = 10) -> str | None:
                 found.append(d)
 
     if not found:
-        print("No Leor devices found.")
+        print("No Pipo devices found.")
         return None
 
     if len(found) == 1:
@@ -207,7 +207,7 @@ async def run_cycle(address: str, interval: int) -> None:
 
 
 async def main():
-    parser = argparse.ArgumentParser(description="Test Leor notification overlay")
+    parser = argparse.ArgumentParser(description="Test Pipo notification overlay")
     parser.add_argument("type", nargs="?", choices=["msg", "call", "call-end", "cal", "raw"],
                         default=None, help="Notification type")
     parser.add_argument("args", nargs="*", help="Arguments for the notification")

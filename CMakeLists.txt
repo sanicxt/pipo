@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(leor_idf)
+project(pipo_idf)
 
 # IDF v6.0 split the 'driver' umbrella into separate components.
 # The nixy4/u8g2 managed component includes driver/gpio.h in its SPI port

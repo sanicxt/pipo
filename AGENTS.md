@@ -1,0 +1,106 @@
+# AGENTS.md
+
+Guidance for coding agents (Claude Code, Codex, opencode, …) working in this
+repository. `CLAUDE.md` points here.
+
+## Project
+
+Pipo is a desk companion bot: an ESP32-C3 driving a 128x64 mono OLED
+(SSD1306/SH1106 over I2C via u8g2), an MPU6050 IMU and a touch sensor. It is
+controlled over BLE from a SvelteKit Web Bluetooth dashboard.
+
+| Path | What |
+|---|---|
+| `main/app_main.cpp` | Entry point; main loop calls `Application::tick()` every 33 ms |
+| `components/pipo_core/` | All firmware logic (namespace `pipo`, headers in `include/pipo/`) |
+| `components/pipo_core/src/command_router.cpp` | Every BLE text command and settings key |
+| `components/pipo_core/src/mochi_eyes_engine.cpp` | Face engine: expressions, transitions, effects |
+| `face_raster` / `face_shapes` / `face_pose` / `spring` | Engine building blocks: scanline rasteriser with dither fills, parametric eye and mouth shapes, 3D head projection, damped springs |
+| `web/` | SvelteKit dashboard (Web Bluetooth); `web/src/lib/ble.svelte.ts` holds device state |
+| `tools/face_sim/` | Host simulator for the face engine (see below) |
+| `API.md` | BLE command reference; keep it in sync with `command_router.cpp` |
+
+## Build
+
+Firmware (ESP-IDF v6.0.2, target esp32c3):
+
+```sh
+export IDF_PYTHON_ENV_PATH=$HOME/.espressif/python_env/idf6.0_py3.14_env
+source ~/.espressif/v6.0.2/esp-idf/export.sh
+idf.py build
+```
+
+- `idf.py build` rewrites `sdkconfig` (comments, formatting). Afterwards run
+  `git checkout -- sdkconfig` and re-apply only intended changes. Intended
+  settings also belong in `sdkconfig.defaults`.
+- A build must finish with no compiler warnings.
+- **Do not flash** (`idf.py flash`) unless the user explicitly asks; the user
+  flashes the board themselves.
+
+Dashboard:
+
+```sh
+cd web && npm run build:pages   # CI uses bun with the same script
+npm run check                   # has a few pre-existing errors; add no new ones
+```
+
+## Face simulator (`tools/face_sim/`)
+
+The engine compiles on the host against a framebuffer backend, so face work
+can be checked without hardware. The simulator is deterministic (fixed seed,
+33 ms ticks).
+
+```sh
+tools/face_sim/regress.sh check   # pixel diff of every scenario vs the baseline
+tools/face_sim/regress.sh save    # accept the current frames as the new baseline
+tools/face_sim/render_all.sh      # GIFs + contact sheets into tools/face_sim/out/
+tools/face_sim/size.sh            # linked flash/RAM size of the engine (after idf.py build)
+```
+
+- Scenarios: `tour`, `gaze`, `fx`, `trio`, `mouths`, `sleep`, `gallery`,
+  `pick:<expr>[=<mouth>],...`, `morph:<from>,<to>`, `ftime`, `bench`.
+  Run one with `build/face_sim/face_sim <scenario> out.bin [depth] [style] [edges]`,
+  then `render.py out.bin out [--labeled]`.
+- `ui_sim boot|sleep|menu|clock out.bin` renders the boot, menu and clock screens
+  (`ui_screens.cpp`); render with `render.py` like the face scenarios.
+- `eye_lab` renders eye/mouth parameter sets straight through `face_shapes`
+  for tuning shapes (see the header comment in `eye_lab.cpp`).
+- A refactor must report "same" for every regression case. For intended
+  visual changes, check that only the expected cases differ, review the
+  frames, then `save`.
+- `tools/face_sim/out/` is git-ignored.
+
+## Engine notes
+
+- The ESP32-C3 has no FPU; battery boards run at 80 MHz (160 MHz on USB,
+  see `has_battery`), so budget for 80 MHz. Floats are soft-float. Keep
+  per-frame trig and sqrt to a minimum, and prefer tables and integer maths
+  in hot loops.
+- The main task stack is 8 KB. Avoid large stack arrays in the engine.
+- BLE writes are queued and run on the main loop (`Application::run_queued_commands`),
+  so the engine is only touched from one task. Keep it that way.
+- Expression changes are batched: setters record a pending target, and the
+  transition director starts one transition on the next `update()`.
+- Eye presets live in the `kExpr` table (design space: 40 = full eye).
+  Effects (uwu, xd, knocked, cry) swap in hidden presets via `shownPreset()`.
+
+## Conventions
+
+- C++17, `#pragma once`, Google-ish style, snake_case public API on the
+  engine (older camelCase names are kept for compatibility).
+- Comments explain why, not what.
+- Board hardware (panel, pins, touch, power rail, buzzer, battery) lives in
+  board profiles in `src/boards.cpp` (`BoardConfig` fields in
+  `include/pipo/config.hpp`). A device claims its board id once (NVS
+  `board`, see `boards.hpp`) and keeps it across OTA, so every firmware must
+  keep every existing profile and never renumber a `BoardId`. `pipo-v1` is
+  the default board; `src/board_custom.cpp` is the user-editable `custom` profile (steps in
+  README, "Custom hardware"). BLE reports hardware read-only (`hw:status`,
+  sync `hardware.props`) and must never change it.
+- New commands or settings need: `command_router.cpp`, the NVS load in
+  `application.cpp` if persisted, the sync JSON, `API.md`, and the dashboard
+  (`ble.svelte.ts` plus the relevant component).
+- Commit messages are semantic (`feat:`, `fix:`, `perf:`, `chore:`).
+  **Do not add AI co-author or attribution lines.**
+- Only commit or push when asked. Never commit `components/pipo_core/src/tt.txt`
+  (a private notes file) or `.cache/`.

@@ -30,3 +30,4 @@ web/.cache/
 
 .worktrees/
 .omo/*
+.cache

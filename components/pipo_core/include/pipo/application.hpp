@@ -1,0 +1,80 @@
+#pragma once
+
+#include "pipo/battery_service.hpp"
+#include "pipo/ble_service.hpp"
+#include "pipo/buzzer_service.hpp"
+#include "pipo/clock_service.hpp"
+#include "pipo/command_router.hpp"
+#include "pipo/config.hpp"
+#include "pipo/display_backend.hpp"
+#include "pipo/notification_overlay.hpp"
+#include "pipo/gesture_service.hpp"
+#include "pipo/hardware_status.hpp"
+#include "pipo/wifi_time_sync_service.hpp"
+#include "pipo/menu_service.hpp"
+#include "pipo/mochi_eyes_engine.hpp"
+#include "pipo/power_service.hpp"
+#include "pipo/preferences.hpp"
+#include "pipo/shuffle_service.hpp"
+
+#include "esp_err.h"
+
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+
+namespace pipo {
+
+class Application {
+public:
+  Application();
+
+  esp_err_t start();
+  void tick();
+
+private:
+  void open_ble_window(uint32_t now_ms, bool start_advertising);
+  void enter_sleep(uint32_t now_ms);
+  void run_queued_commands(uint32_t now_ms);
+
+  BoardConfig config_{};
+  Preferences preferences_{};
+  std::unique_ptr<DisplayBackend> display_;
+  std::unique_ptr<MochiEyesEngine> eyes_;
+  GestureService gesture_;
+  BuzzerService buzzer_;
+  ClockService clock_;
+  ShuffleService shuffle_;
+  PowerService power_;
+  BatteryService battery_;
+  MenuService menu_;
+  BleService ble_;
+  std::unique_ptr<CommandRouter> commands_;
+  NotificationOverlay notif_;
+  // BLE writes arrive on the NimBLE host task; they are queued here and run
+  // on the main loop so the face engine is only touched from one task.
+  std::mutex cmd_mutex_;
+  std::deque<std::string> cmd_queue_;
+  bool was_clock_enabled_ = false;
+  bool was_menu_open_ = false;
+  bool ble_window_open_ = false;
+  bool was_ble_connected_ = false;
+  bool was_tilted_ = false;
+  uint32_t ble_window_started_ms_ = 0;
+  uint32_t ble_window_duration_ms_ = 60000;
+  uint32_t ble_window_deadline_ms_ = 0;
+  uint32_t last_short_press_ms_ = 0;
+  uint32_t sleep_timer_minutes_ = 0;
+  // Settings the loop watches are re-read from NVS only after BLE commands
+  // ran (the only way they change), not on every 33 ms tick.
+  bool settings_dirty_ = true;
+  uint32_t ble_win_setting_ms_ = 0;
+  uint32_t sleep_timer_setting_ = 0;
+  uint32_t sleep_timer_deadline_ms_ = 0;
+  HardwareStatus hw_{};
+  WifiTimeSyncService wifi_{};
+  static constexpr uint32_t kDoubleTapThresholdMs = 400;
+};
+
+} // namespace pipo

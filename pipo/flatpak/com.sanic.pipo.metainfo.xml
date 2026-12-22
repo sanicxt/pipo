@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.sanic.pipo</id>
+  <name>Pipo</name>
+  <summary>Companion controller for the Pipo desk companion bot</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <description>
+    <p>
+      Control your Pipo ESP32-C3 desk companion over Bluetooth LE. Mirror its
+      3D OLED face in real time, switch expressions, customize gesture reactions
+      and calibration, sync the clock, inspect battery and board hardware, and
+      push OTA firmware updates.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">com.sanic.pipo.desktop</launchable>
+  <url type="homepage">https://github.com/sanicxt/pipo</url>
+  <url type="bugtracker">https://github.com/sanicxt/pipo/issues</url>
+
+  <developer id="com.sanic">
+    <name>sanicxt</name>
+  </developer>
+
+  <categories>
+    <category>Utility</category>
+    <category>Settings</category>
+    <category>HardwareSettings</category>
+  </categories>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.0" date="2026-12-22">
+      <description>
+        <p>Initial release of the unified Pipo companion app with 3D OLED mirror and full firmware parity.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,207 +1,223 @@
-# Leor — Desk Companion Bot (ESP-IDF)
-
 <div align="center">
-  <img src="assets/logo.png" alt="Leor logo" width="120" />
-  <br/>
+  <img src="assets/logo.png" alt="Pipo logo" width="128" />
 
-  [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md)
-  [![Device](https://img.shields.io/badge/Device-ESP32_C3-teal.svg)](https://www.espressif.com/)
-  [![Firmware](https://img.shields.io/badge/Firmware-ESP--IDF_v6-orange.svg)](https://docs.espressif.com/projects/esp-idf/)
-  [![Web Interface](https://img.shields.io/badge/Interface-SvelteKit-green.svg)](https://kit.svelte.dev/)
+  <h1>Pipo</h1>
 
-  <p><strong>A small, expressive desktop companion with BLE control and OTA updates.</strong></p>
+  <p><strong>A tiny, expressive ESP32-C3 desk companion with a procedural 3D OLED face, gesture reactions, Android notification forwarding, and a cross-platform companion app.</strong></p>
 
-  <img src="assets/leor.gif" alt="Leor demo" width="480" />
-  <br/>
-  <em>Leor reacting to gestures in real time.</em>
+  <p>
+    <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square" alt="License: GPL v3" /></a>
+    <img src="https://img.shields.io/badge/MCU-ESP32--C3-00979D.svg?style=flat-square" alt="ESP32-C3" />
+    <img src="https://img.shields.io/badge/Firmware-ESP--IDF_v6.0-E7352C.svg?style=flat-square" alt="ESP-IDF v6.0" />
+    <img src="https://img.shields.io/badge/App-Tauri_2_+_Svelte_5-FFC131.svg?style=flat-square" alt="Tauri 2 + Svelte 5" />
+    <img src="https://img.shields.io/badge/Runtime-Bun-14151a.svg?style=flat-square" alt="Bun" />
+  </p>
+
+  <br />
+
+  <img src="assets/pipo.gif" alt="Pipo reacting to gestures in real time" width="480" />
+  <br />
+  <sub>Pipo reacting to gestures on a 128×64 monochrome OLED.</sub>
 </div>
 
 ---
 
-## Overview
+## Highlights
 
-Leor is now a fully native ESP-IDF project at the repository root. The previous Arduino sketch layout has been replaced.
-
-Key capabilities:
-
-- Expressive procedural face rendering on 128x64 OLED
-- Gesture-aware behavior driven by MPU6050 data
-- BLE command/control + status notifications
-- BLE OTA full-image update (`.bin`) with chunked credit-based transfer
-- Web dashboard for live control, settings, and OTA
-- Deep sleep + touch wake support
+- **Procedural 3D face engine** — Eyes and mouth are rendered mathematically on a 128×64 1-bit display with perspective projection, sub-stepped harmonic springs, curved/chevron eye profiles, 4×4 Bayer dithering, saccades, breathing, blinks, and expression transitions (`morph`, `slide`, `turn`, `wipe`).
+- **30+ moods & effects** — Happy, sad, angry, love, surprised, confused, sleepy, curious, nervous, knocked, joy, serene, squeeze, blank, sparkle, glee, worried, focused, annoyed, skeptic, frustrated, unimpressed, suspicious, squint, furious, scared, awe, plus UwU, XD, hearts, blush, teardrops, dizzy spirals, orbiting stars, and animated mouths (`talk`, `chew`, `wobble`, `laugh`, `cry`).
+- **IMU & touch gestures** — Pat, shake, swipe, and pickup detection via MPU6050/MPU6500 (auto-detected at `0x68`/`0x69`), per-gesture action mapping, live sensitivity tuning, and guided calibration.
+- **Cross-platform companion app (`pipo/`)** — One SvelteKit 5 + Tauri 2 codebase targeting **Web Bluetooth (GitHub Pages)**, **Linux desktop**, and **Android APK** with a pixel-exact 128×64 mirror powered by a TypeScript port of the firmware's 3D face engine.
+- **Android notification forwarding** — Built-in Android `NotificationListenerService` forwards messages, incoming calls, call-end dismissals, and calendar alerts directly to Pipo's OLED overlay with app icons.
+- **Battery-smart ESP-IDF v6 firmware** — 80 MHz auto light sleep on LiPo, dirty-rect OLED updates, PNP power-rail cutoff in deep sleep, touch-to-wake, Wi-Fi NTP clock sync, passive buzzer melodies, and BLE OTA firmware updates.
 
 ---
 
-## Features
+## Companion App (`pipo/`)
 
-### Core Personality
+The old `web/` dashboard has been replaced by **`pipo/`** — a unified companion app built with **SvelteKit 5**, **Tailwind CSS 4**, **Tauri 2**, and **Bun**.
 
-- Procedural eye animations (blink, saccades, idle motion)
-- Multiple expressions (happy, sad, angry, confused, sleepy, love, etc.)
-- Mouth modes and timed mouth animations
-- Shuffle mode for autonomous expression cycling
-
-### Sensors + Behavior
-
-- MPU6050 integration for motion-based behavior
-- Configurable gesture matching settings from web/commands
-- Persistent runtime configuration in NVS
-
-### Connectivity
-
-- BLE command API
-- BLE status + gesture notifications
-- Web Bluetooth dashboard (`web/`)
-- OTA firmware update over BLE (full-image)
-
-### Power
-
-- Touch-hold deep sleep entry
-- Wake via configured touch pin
-- Peripheral power handling with optional external transistor control
-
----
-
-## Hardware Requirements
-
-| Component | Specification | Notes |
+| Target | Transport | How to run / build |
 | --- | --- | --- |
-| MCU | ESP32-C3 (primary) | ESP-IDF v6 target |
-| Display | SH1106 / SSD1306 | 128x64 I2C OLED |
-| IMU | MPU6050 | I2C motion sensor |
-| Touch | Capacitive touch module | Wake/sleep trigger |
-| Optional | PNP/transistor power gate | Peripheral rail control |
+| **Web (GitHub Pages)** | Web Bluetooth API (Chrome / Edge) | Deployed automatically on push to `main`, or `BASE_PATH=/Leor bun run build:pages` |
+| **Browser UI preview** | Built-in Mock BLE device | `bun run dev` and open `http://localhost:5173/?mock=1` |
+| **Linux desktop** | Native BLE (`tauri-plugin-blec` / BlueZ) | `bun run tauri dev` / `bun run tauri build` |
+| **Android** | Native BLE + `NotificationListenerService` | `bun run tauri android dev` / `bun run tauri android build --apk` |
 
----
+### What's inside
 
-## Wiring (Reference)
+- **Face** — Live pixel-exact 3D OLED mirror (drag to look around, double-tap to blink, long-press to browse all expressions), quick actions, mouth animations, breathing, and mood shuffle.
+- **Moves** — Toggle gesture matching and inverted mount, remap `Pat`, `Shake`, `Swipe`, and `Pickup` to reactions, tune confidence/cooldown/thresholds, and run guided calibration.
+- **Clock** — Live drift indicator against your phone or desktop clock, one-tap sync, `12h`/`24h` toggle, and sleep timer presets.
+- **Device** — 3D eye shape & transition presets with live mirror preview, read-only OLED panel info with brightness & test pattern, Android notification forwarding controls, touch hold delay & BLE window, Wi-Fi NTP sync, battery voltage/percentage readout, read-only board profile inspector, BLE OTA updates, and theme switcher (`System` / `Light` / `Dark`).
 
-All peripherals are on I2C. The touch input remains always powered for wake, while display/IMU may be switched depending on your board design.
+### Quick start
 
-```mermaid
-graph TD
-    subgraph Power Bus
-      VCC[3.3V Source]
-      GND[Ground]
-    end
-
-    ESPGND[ESP32 Ground]
-
-    subgraph ESP32-C3
-      SDA[I2C SDA]
-      SCL[I2C SCL]
-      WAKE[Touch Wake GPIO]
-      PWR[Power Ctrl GPIO]
-    end
-
-    PNP[PNP Transistor Optional]
-    VPERIPH[VCC_PERIPH Optional Switched Rail]
-    TOUCH[Touch Sensor]
-
-    subgraph Peripherals
-      OLED[OLED 128x64 Addr 0x3C/0x3D]
-      IMU[MPU6050 Addr 0x68]
-    end
-
-    VCC --> PNP
-    PNP --> VPERIPH
-    VPERIPH --> OLED & IMU
-    VCC --> TOUCH
-    GND --> ESPGND
-    ESPGND --> OLED & IMU & TOUCH
-
-    SDA == I2C ==> OLED & IMU
-    SCL == I2C ==> OLED & IMU
-    TOUCH --> WAKE
-    PWR -. optional control .-> PNP
+```bash
+cd pipo
+bun install
+bun run dev
 ```
 
-Use actual pin values from firmware/runtime config (`components/leor_core/include/leor/config.hpp` and persisted settings).
+Open `http://localhost:5173` in Chrome or Edge to use Web Bluetooth with real hardware, or append **`?mock=1`** to explore every screen, sheet, and animation without a Pipo nearby.
+
+### Desktop (Fedora Linux)
+
+Install native dependencies once:
+
+```bash
+sudo dnf install webkit2gtk4.1-devel libsoup3-devel javascriptcoregtk4.1-devel dbus-devel openssl-devel librsvg2-devel
+```
+
+Ensure BlueZ is running (`systemctl status bluetooth`), then:
+
+```bash
+cd pipo
+bun run tauri dev
+```
+
+### Android & notification forwarding
+
+With `ANDROID_HOME`, `NDK_HOME`, and `JAVA_HOME` configured:
+
+```bash
+cd pipo
+bun run tauri android build --apk
+```
+
+After installing on Android (minSdk 26 / Android 8.0+):
+
+1. Open **Device → Notifications** inside the app.
+2. Tap to open Android **Notification Access** settings and allow **Pipo**.
+3. Toggle which categories to forward (Messages, Calls, Calendar), adjust display duration, and test with the built-in test buttons.
+
+---
+
+## Hardware
+
+| Component | Part | Notes |
+| --- | --- | --- |
+| MCU | ESP32-C3 | Native ESP-IDF v6.0 |
+| Display | SH1106 or SSD1306 128×64 I²C OLED | Address `0x3C` |
+| IMU | MPU6050 / MPU6500 | Auto-detected at `0x68` or `0x69` |
+| Touch | TTP223 capacitive sensor | Wake source (RTC pin GPIO0–5) |
+| Optional | PNP transistor (e.g. 2N3906) | Cuts OLED/IMU rail in deep sleep |
+| Optional | Passive buzzer | UI tones and melodies |
+| Optional | LiPo cell + charger + 2 × 220 kΩ divider | Battery percentage and voltage |
+
+### Default wiring (`pipo-v1`)
+
+| Part | ESP32-C3 pin | Notes |
+| --- | --- | --- |
+| OLED SDA / SCL | `GPIO10` / `GPIO7` | Powered from switched rail |
+| IMU SDA / SCL | `GPIO10` / `GPIO7` | Shared I²C bus on switched rail |
+| PNP rail switch | `GPIO0` (10 kΩ to base) | `LOW` = OLED & IMU on; cut in deep sleep |
+| Touch signal | `GPIO3` | Always-on 3.3 V |
+| Buzzer | `GPIO4` | Other side to `GND` |
+| Battery divider | `GPIO1` | 220 kΩ from cell, 220 kΩ to `GND` |
+| LiPo supply | `5V` pin | Via board regulator |
+
+Free GPIOs: `2`, `5`, `6`, `8`, `9`, `20`, `21` (`2`/`8`/`9` are strapping pins; `20`/`21` are UART, so prefer `5`/`6` for add-ons).
+
+```mermaid
+flowchart TD
+    VCC["3.3V"] --> PNP["PNP switch"]
+    PNP --> RAIL["Switched rail"]
+    RAIL --> OLED["OLED (0x3C)"]
+    RAIL --> IMU["IMU (0x68 / 0x69)"]
+    VCC --> TOUCH["Touch sensor"]
+    ESP["ESP32-C3"] -- "GPIO0" --> PNP
+    ESP == "SDA GPIO10 / SCL GPIO7" ==> OLED
+    ESP == "SDA GPIO10 / SCL GPIO7" ==> IMU
+    TOUCH -- "GPIO3" --> ESP
+    ESP -- "GPIO4" --> BUZ["Passive buzzer"]
+    BAT["LiPo cell"] --> DIV["220k / 220k divider"] -- "GPIO1" --> ESP
+```
+
+### Board profiles & custom hardware
+
+Hardware wiring is declared statically in firmware board profiles (`components/pipo_core/src/boards.cpp` and `include/pipo/config.hpp`). On first boot, a device records its board ID in NVS and preserves it across OTA updates. The companion app displays board properties read-only from `hw:status`.
+
+To build for custom wiring:
+
+1. Edit `components/pipo_core/src/board_custom.cpp` to match your pins:
+   - Touch pin must be `GPIO0`–`5` for deep-sleep wake (or `TouchMode::kOff` if omitted).
+   - Battery divider must use an ADC1 pin (`GPIO0`–`4`); `battery_divider_ratio = (R_top + R_bottom) / R_bottom`.
+   - Use `-1` for unused pins (power rail, LED, buzzer).
+   - Set `has_battery = false` for USB-only builds (full CPU speed, always discoverable).
+2. Set `kFirstBootBoard = BoardId::kCustom` in `components/pipo_core/include/pipo/boards.hpp`.
+3. If reusing a previously flashed board, set `kForceFirstBootBoard = true` for one USB flash (or run `idf.py erase-flash`).
+4. Flash with `idf.py build flash monitor` and confirm `board claimed: custom`.
+5. Revert `kForceFirstBootBoard = false` before shipping any OTA image.
+
+---
+
+## Build & Flash Firmware (ESP-IDF v6)
+
+```bash
+source ~/.espressif/v6.0.2/esp-idf/export.sh   # once per shell
+idf.py build
+idf.py flash monitor
+```
+
+Managed dependencies are fetched automatically by the IDF Component Manager on first build. Put persistent configuration changes in `sdkconfig.defaults` rather than committing generated `sdkconfig`.
+
+### Face Simulator (host)
+
+The C++ face engine and screens also build natively on your host machine for fast visual checks:
+
+```bash
+cmake -S tools/face_sim -B build/face_sim && cmake --build build/face_sim
+tools/face_sim/regress.sh check     # pixel diff against baseline
+tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/out/
+```
+
+### OTA Firmware Updates
+
+- Full-image `.bin` updates transferred over BLE using `writeValueWithResponse` for reliability.
+- Open **Device → Firmware update** in `pipo/`, pick an ESP32-C3 app `.bin` built from this repository (matching target and partition table), and wait for validation and reboot.
+
+---
+
+## CI & Deployment
+
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs automatically on pushes to `main` and manual dispatch:
+
+- **`web-build`** — Installs `pipo/` dependencies with Bun, runs `bun run check`, builds the static site with `BASE_PATH=/<repo> bun run build:pages`, and uploads `pipo/build`.
+- **`deploy-web`** — Publishes the static companion app to GitHub Pages.
+- **`linux-build`** — Natively builds **`.deb`**, **`.rpm`**, and **`.AppImage`** packages for both **`x86_64`** (`ubuntu-22.04`) and **`arm64`** (`ubuntu-22.04-arm`).
+- **`flatpak-build`** — Packages **`pipo-x86_64.flatpak`** and **`pipo-aarch64.flatpak`** (`org.gnome.Platform//48`, with BlueZ D-Bus permissions) using the compiled binaries from `linux-build`.
+- **`firmware-build`** — Builds the ESP32-C3 firmware with `espressif/esp-idf-ci-action@v1` (ESP-IDF `v6.0`) and archives `bootloader.bin`, `partition-table.bin`, and app `.bin` artifacts.
 
 ---
 
 ## Repository Layout
 
-```
-Leor/
-├── CMakeLists.txt
-├── sdkconfig
-├── partitions.csv
-├── main/
-│   └── app_main.cpp
-├── components/
-│   └── leor_core/
-│       ├── include/leor/
-│       └── src/
-├── API.md
-├── DESIGN.md
-└── web/
+```text
+├── main/app_main.cpp          Firmware entry point and 30 FPS loop
+├── components/pipo_core/      C++ firmware modules (face engine, BLE, IMU, boards, power)
+├── pipo/                      Companion app (Tauri 2 + SvelteKit 5 + Web Bluetooth + Android)
+│   ├── src/lib/               BLE transports, 3D OLED mirror renderer, notifications, UI
+│   ├── src-tauri/             Rust desktop/mobile shell & Android NotificationListenerService
+│   └── DESIGN.md              Visual design system & layout guidelines
+├── tools/face_sim/            Host simulator, regression script, and render tools
+├── assets/                    Logo and demo GIF
+├── .github/workflows/         GitHub Pages & ESP-IDF v6 firmware CI
+├── API.md                     BLE command and JSON sync reference
+└── AGENTS.md                  Repository conventions and contributor notes
 ```
 
 ---
 
-## Build + Flash (ESP-IDF v6)
+## Documentation
 
-From repo root:
-
-```bash
-idf.py build
-```
-
-Flash:
-
-```bash
-idf.py flash
-```
-
-Monitor:
-
-```bash
-idf.py monitor
-```
-
-Managed dependencies are fetched automatically by IDF Component Manager during `idf.py reconfigure/build`.
-
-If `idf.py` is not found in your shell, source ESP-IDF once for your session:
-
-```bash
-. $HOME/.espressif/v6.0/esp-idf/export.sh
-```
-
----
-
-## OTA (Current)
-
-- Firmware OTA mode: full-image `.bin`
-- BLE data path: chunked streaming with credit flow-control
-- Control path: REQUEST/ACK and DONE/ACK sequence
-- Web panel: `web/src/lib/components/OtaPanel.svelte`
-
-Use a valid ESP-IDF app image matching target/partition layout.
-
----
-
-## Web Dashboard
-
-```bash
-cd web
-bun install
-bun run dev
-```
-
-Open `http://localhost:5173` in Chrome/Edge (Web Bluetooth required).
-
----
-
-## Docs
-
-- Command/API reference: `API.md`
-- Architecture notes: `DESIGN.md`
-- Web notes: `web/README.md`
+- BLE API reference: [`API.md`](API.md)
+- Companion app notes: [`pipo/README.md`](pipo/README.md)
+- Design system: [`pipo/DESIGN.md`](pipo/DESIGN.md)
+- Contributor notes: [`AGENTS.md`](AGENTS.md)
 
 ---
 
 ## License
 
-GPL v3. See `LICENSE.md`.
+Licensed under **GPL v3**. See [`LICENSE.md`](LICENSE.md).

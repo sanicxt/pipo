@@ -1,0 +1,142 @@
+@import 'tailwindcss';
+@import '@fontsource/m-plus-rounded-1c/300.css';
+@import '@fontsource/m-plus-rounded-1c/400.css';
+@import '@fontsource/m-plus-rounded-1c/500.css';
+@import '@fontsource/m-plus-rounded-1c/700.css';
+@import '@fontsource-variable/roboto-flex/wdth.css';
+@import './lib/styles/tokens.css';
+
+@layer base {
+  html,
+  body {
+    height: 100dvh;
+    overflow: hidden;
+    background-color: var(--pipo-paper);
+    color: var(--pipo-ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 400;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  [role="button"],
+  [role="switch"],
+  [role="slider"],
+  [role="tab"],
+  [role="checkbox"],
+  [role="radio"] {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not(:disabled),
+  [role="radio"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--pipo-ink);
+    outline-offset: 2px;
+  }
+}
+
+.type-hero {
+  font-size: 2rem;
+  line-height: 2.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.type-title {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.type-body {
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-weight: 400;
+}
+
+.type-small {
+  font-size: 0.8125rem;
+  line-height: 1.1875rem;
+  font-weight: 400;
+}
+
+.type-label {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.type-numeric-xl {
+  font-family: var(--font-numeric);
+  font-size: 4rem;
+  line-height: 4rem;
+  font-weight: 600;
+  font-stretch: 25%;
+  font-variation-settings: "wdth" 25, "wght" 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.type-numeric {
+  font-family: var(--font-numeric);
+  font-size: 1.125rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  font-stretch: 25%;
+  font-variation-settings: "wdth" 25, "wght" 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pipo-pressable {
+  transition: transform 100ms ease, background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.pipo-pressable:active:not(:disabled) {
+  transform: scale(0.985) translateY(0.5px);
+}
+
+.pipo-underline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+  color: var(--pipo-ink-muted);
+  transition: color 140ms ease, opacity 140ms ease;
+}
+
+.pipo-underline-link:hover:not(:disabled) {
+  color: var(--pipo-ink);
+}
+
+.pipo-no-scrollbar {
+  scrollbar-width: none;
+}
+
+.pipo-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipo-pressable,
+  .pipo-underline-link {
+    transition: none;
+  }
+
+  .pipo-pressable:active:not(:disabled) {
+    transform: none;
+  }
+}
