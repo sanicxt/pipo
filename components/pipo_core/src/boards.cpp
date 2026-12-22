@@ -36,9 +36,29 @@ BoardConfig pipo_v1() {
     return c;
 }
 
+// The original Leor, before the Pipo boards:
+//   OLED + IMU     SDA GPIO10, SCL GPIO7, VCC from the rail
+//   power rail     GPIO1 (LOW = OLED/IMU on)
+//   touch          GPIO0, active high (also the deep-sleep wake pin)
+//   buzzer         GPIO3
+//   no battery divider
+BoardConfig leor_legacy() {
+    BoardConfig c;
+    c.display.driver = PanelDriver::kSh1106;
+    c.touch_mode = TouchMode::kFixed;
+    c.touch_pin = 0;
+    c.touch_active_level = 1;
+    c.power_rail_pin = 1;
+    c.buzzer_pin = 3;
+    c.has_battery = true;
+    c.has_battery_gauge = false;
+    return c;
+}
+
 const BoardProfile kBoards[] = {
     {BoardId::kPipoV0, "pipo-v0", pipo_v0()},
     {BoardId::kPipoV1, "pipo-v1", pipo_v1()},
+    {BoardId::kLeorLegacy, "leor-legacy", leor_legacy()},
     {BoardId::kCustom, "custom", custom_board()},
 };
 

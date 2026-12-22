@@ -16,6 +16,9 @@ class Preferences {
     esp_err_t begin(const char* ns);
     void end();
 
+    // True when the namespace holds any key at all.
+    bool hasAnyKey() const;
+
     bool getBool(const char* key, bool fallback) const;
     int32_t getInt(const char* key, int32_t fallback) const;
     uint32_t getUInt(const char* key, uint32_t fallback) const;

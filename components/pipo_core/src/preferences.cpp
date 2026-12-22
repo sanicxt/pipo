@@ -23,6 +23,14 @@ void Preferences::end() {
     }
 }
 
+bool Preferences::hasAnyKey() const {
+    if (!open_) return false;
+    nvs_iterator_t it = nullptr;
+    const bool found = nvs_entry_find_in_handle(handle_, NVS_TYPE_ANY, &it) == ESP_OK;
+    nvs_release_iterator(it);
+    return found;
+}
+
 bool Preferences::getBool(const char* key, bool fallback) const {
     uint8_t value = fallback ? 1 : 0;
     if (!open_ || nvs_get_u8(handle_, key, &value) != ESP_OK) {

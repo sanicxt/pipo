@@ -23,6 +23,7 @@ enum class BoardId : uint8_t {
     kUnknown = 0,
     kPipoV0 = 1,  // first build: power rail on GPIO1, touch found at boot, no gauge
     kPipoV1 = 2,  // the default: PNP rail on GPIO0, touch GPIO3, buzzer GPIO4, LiPo + gauge on GPIO1
+    kLeorLegacy = 3,  // the original Leor: rail on GPIO1, touch GPIO0, buzzer GPIO3, no gauge
     kCustom = 200,  // your own wiring, see board_custom.cpp
 };
 
@@ -35,7 +36,12 @@ struct BoardProfile {
 // The board a fresh device (nothing stored yet) claims on its first boot.
 // Set it to the board you are about to flash over USB for the first time;
 // BoardId::kCustom for your own hardware (README.md, "Custom hardware").
-constexpr BoardId kFirstBootBoard = BoardId::kPipoV1;
+// A build for another board can pick it without editing this file:
+//   idf.py -B build/leor-legacy -DPIPO_FIRST_BOOT_BOARD=kLeorLegacy build
+#ifndef PIPO_FIRST_BOOT_BOARD
+#define PIPO_FIRST_BOOT_BOARD kPipoV1
+#endif
+constexpr BoardId kFirstBootBoard = BoardId::PIPO_FIRST_BOOT_BOARD;
 
 // Re-claim kFirstBootBoard even when a board is already stored, for moving a
 // chip to other hardware. Flash such a build over USB only, never as an OTA

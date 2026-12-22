@@ -41,6 +41,23 @@ void release_held_pin(int pin) {
   gpio_hold_dis(gpio);
 }
 
+// The board to claim when none is stored. Firmware from before board
+// profiles (the original Leor) kept its pins in NVS instead, so settings
+// without a "board" key mean this chip is migrating from it. That firmware
+// drove the power rail on GPIO1 unless "pwr_pin" said otherwise, which is
+// the leor-legacy wiring; a pipo-v1 needed pwr_pin=0 stored to work at all.
+// Only release builds guess; a build for a chosen board keeps its choice.
+BoardId first_boot_board(const Preferences &prefs) {
+  if (kFirstBootBoard != BoardId::kPipoV1 || !prefs.hasAnyKey()) {
+    return kFirstBootBoard;
+  }
+  if (prefs.getUInt("pwr_pin", 1) == 1) {
+    ESP_LOGW(kTag, "settings from the original Leor firmware found: migrating to leor-legacy");
+    return BoardId::kLeorLegacy;
+  }
+  return kFirstBootBoard;
+}
+
 } // namespace
 
 void Application::open_ble_window(uint32_t now_ms, bool start_advertising) {
@@ -272,9 +289,11 @@ esp_err_t Application::start() {
   // updates; see boards.hpp. Decided before any pin is touched.
   uint32_t board_id = preferences_.getUInt("board", 0);
   if (board_id == 0 || kForceFirstBootBoard) {
-    board_id = static_cast<uint32_t>(kFirstBootBoard);
+    board_id = static_cast<uint32_t>(
+        kForceFirstBootBoard ? kFirstBootBoard : first_boot_board(preferences_));
     preferences_.putUInt("board", board_id);
-    ESP_LOGW(kTag, "board claimed: %s (id %u)", find_board(kFirstBootBoard)->name,
+    ESP_LOGW(kTag, "board claimed: %s (id %u)",
+             find_board(static_cast<BoardId>(board_id))->name,
              static_cast<unsigned>(board_id));
   }
   if (const BoardProfile* board = find_board(static_cast<BoardId>(board_id))) {

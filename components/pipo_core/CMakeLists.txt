@@ -72,6 +72,12 @@ add_dependencies(${COMPONENT_LIB} icons_generate)
 # ──────────────────────────────────────────────────────────────────────────────
 
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
+
+# Board a fresh device claims on first boot (boards.hpp); set with
+# idf.py -DPIPO_FIRST_BOOT_BOARD=kLeorLegacy for a build for that board.
+if(PIPO_FIRST_BOOT_BOARD)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PIPO_FIRST_BOOT_BOARD=${PIPO_FIRST_BOOT_BOARD})
+endif()
 target_include_directories(${COMPONENT_LIB} PRIVATE
     "${IDF_PATH}/components/bt/host/nimble/nimble/nimble/host/include"
     "${IDF_PATH}/components/bt/host/nimble/nimble/nimble/include"
