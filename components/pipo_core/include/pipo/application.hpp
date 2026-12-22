@@ -58,6 +58,7 @@ private:
   std::mutex cmd_mutex_;
   std::deque<std::string> cmd_queue_;
   bool was_clock_enabled_ = false;
+  std::string notified_face_;
   bool was_menu_open_ = false;
   bool ble_window_open_ = false;
   bool was_ble_connected_ = false;

@@ -42,8 +42,12 @@ class CommandRouter {
     void set_buzzer_callback(std::function<void(bool)> cb) { buzzer_cb_ = std::move(cb); }
     void set_sleep_callback(std::function<void()> cb) { sleep_cb_ = std::move(cb); }
     uint32_t notif_duration_ms() const { return notif_duration_ms_; }
+    // The expression on screen, by command name, whoever chose it (app,
+    // shuffle or a gesture reaction). Reported in sync and as "face=".
+    const std::string& face() const { return face_; }
 
   private:
+    std::string dispatch(const std::string& cmd, uint32_t now_ms, bool is_manual);
     std::string handle_settings(const std::string& params, uint32_t now_ms);
     std::string handle_shuffle(const std::string& params);
     std::string handle_display(const std::string& params);
@@ -53,6 +57,7 @@ class CommandRouter {
     std::string hw_props_json() const;
     void reset_effects();
 
+    std::string face_ = "neutral";
     Preferences& preferences_;
     DisplayPanel& display_config_;
     DisplayBackend& display_;

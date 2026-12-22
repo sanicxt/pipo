@@ -327,7 +327,8 @@ void BleService::notify_status(const std::string& status) {
 
     const uint16_t mtu = ble_att_mtu(s_conn_handle);
     const size_t max_payload = mtu > 3 ? static_cast<size_t>(mtu - 3) : 20U;
-    const size_t chunk_size = std::max<size_t>(20U, max_payload);
+    // An attribute value is at most 512 bytes; Android drops longer notifications.
+    const size_t chunk_size = std::clamp<size_t>(max_payload, 20U, 512U);
 
     if (status.size() <= chunk_size) {
         struct os_mbuf* om = ble_hs_mbuf_from_flat(status.data(), status.size());

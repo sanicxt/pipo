@@ -961,6 +961,14 @@ void Application::tick() {
     commands_->handle(shuffle_cmd, now_ms, false);
   }
 
+  // Shuffle and gesture reactions change the face without the app asking;
+  // tell it so its face view follows. App commands land here too, which is
+  // harmless: the app already shows what it sent.
+  if (commands_->face() != notified_face_) {
+    notified_face_ = commands_->face();
+    if (ble_.connected()) ble_.notify_status("face=" + notified_face_);
+  }
+
   const bool is_clock_enabled = clock_.enabled();
   const bool is_suspended = is_clock_enabled || menu_.is_open();
   gesture_.set_suspended(is_suspended);

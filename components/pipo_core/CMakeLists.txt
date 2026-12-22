@@ -34,6 +34,7 @@ idf_component_register(
         esp_hw_support
         esp_timer
         app_update
+        esp_app_format
         log
         nvs_flash
         nixy4__u8g2

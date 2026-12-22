@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "esp_app_desc.h"
 #include "esp_system.h"
 
 namespace pipo {
@@ -135,9 +136,11 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
     const unsigned ble_window_ms = static_cast<unsigned>(std::max<uint32_t>(20000U, preferences_.getUInt("ble_win", 60000)));
     const std::string ssid_safe = json_escape(wifi_.ssid());
     const std::string status_safe = json_escape(wifi_.last_status());
+    // The app compares this with its latest GitHub release to offer updates.
+    const std::string fw_safe = json_escape(esp_app_get_description()->version);
     std::snprintf(
         buf, out.size(),
-        "{\"type\":\"sync\",\"settings\":{\"ew\":%d,\"eh\":%d,\"es\":%d,\"er\":%d,\"mw\":%d,\"bi\":%d,\"gs\":%d,\"os\":%d,\"ss\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
+        "{\"type\":\"sync\",\"fw\":\"%s\",\"face\":\"%s\",\"settings\":{\"ew\":%d,\"eh\":%d,\"es\":%d,\"er\":%d,\"mw\":%d,\"bi\":%d,\"gs\":%d,\"os\":%d,\"ss\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
         "\"display\":{\"type\":\"%s\",\"addr\":\"0x%02X\"},"
         "\"state\":{\"shuf\":%d,\"mpu\":%d,\"clk\":%d},"
         "\"clock\":{\"on\":%d,\"tz\":%d,\"sec\":%u,\"fmt\":%d},"
@@ -147,6 +150,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         "\"battery\":{\"on\":%d,\"mv\":%d,\"pct\":%d},"
         "\"gesture\":%s,\"hardware\":{\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,\"props\":%s},"
         "\"wifi\":{\"ssid\":\"%s\",\"status\":\"%s\"}}",
+        fw_safe.c_str(), face_.c_str(),
         eyes_.eye_width(), eyes_.eye_height(), eyes_.space_between(), eyes_.border_radius(), eyes_.mouth_width(),
         static_cast<int>(preferences_.getInt("bi", 3)), static_cast<int>(preferences_.getInt("gs", 6)), static_cast<int>(preferences_.getInt("os", 12)), static_cast<int>(preferences_.getInt("ss", 10)),
         static_cast<unsigned>(preferences_.getUInt("disp_con", 0x7f)),
@@ -421,7 +425,19 @@ std::string CommandRouter::handle_clock(const std::string& params, uint32_t now_
 }
 
 std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manual) {
-    cmd = trim(cmd);
+    std::string response = dispatch(cmd, now_ms, is_manual);
+    if (starts_with(response, "Expression: ")) {
+        std::string name = lower(trim(cmd));
+        name = name.substr(0, name.find_first_of(" :"));
+        if (name == "dizzy") name = "knocked";
+        if (name == "normal" || name == "reset") name = "neutral";
+        face_ = name;
+    }
+    return response;
+}
+
+std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, bool is_manual) {
+    std::string cmd = trim(raw);
     if (cmd.empty()) return "Empty command";
     const std::string original = cmd;
     cmd = lower(cmd);
@@ -790,6 +806,7 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
         return "sleep:timer=" + itos(value);
     }
     if (cmd == "restart" || cmd == "reboot") { esp_restart(); return "Restarting..."; }
+    if (cmd == "ver" || cmd == "version") return std::string("ver=") + esp_app_get_description()->version;
     if (cmd == "music") { buzzer_.play_melody(); return "Playing: Ode to Joy (Beethoven)"; }
     if (cmd == "hw:status") return hw_json();
     if (cmd == "bat" || cmd == "bat:") {
