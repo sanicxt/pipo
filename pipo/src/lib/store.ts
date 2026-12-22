@@ -1,81 +1,62 @@
-import { load, type Store } from '@tauri-apps/plugin-store';
-import { isTauriRuntime } from './platform';
+import { useEffect, useState } from '@lynx-js/react';
 
-const STORE_FILE = 'pipo-settings.json';
-export const THEME_KEY = 'pipo-theme';
-export const LAST_DEVICE_KEY = 'pipo-last-device';
-export const FAVORITE_EXPRESSIONS_KEY = 'pipo-fav-expressions';
+// Stand-in for Svelte's $state: a deep proxy that reports every write, so the
+// device logic ported from the old app keeps mutating fields in place.
+// Listeners are batched to one notification per microtask.
+export function createReactiveStore<T extends object>(initial: T) {
+  const listeners = new Set<() => void>();
+  let version = 0;
+  let queued = false;
+  const proxies = new WeakMap<object, object>();
 
-export type ThemePreference = 'system' | 'light' | 'dark';
+  const emit = () => {
+    version++;
+    if (queued) return;
+    queued = true;
+    void Promise.resolve().then(() => {
+      queued = false;
+      for (const l of listeners) l();
+    });
+  };
 
-export interface SavedDevice {
-  address: string;
-  name: string;
+  const wrap = <O extends object>(obj: O): O => {
+    const cached = proxies.get(obj);
+    if (cached) return cached as O;
+    const p = new Proxy(obj, {
+      get(target, key, recv) {
+        const v = Reflect.get(target, key, recv);
+        // Plain nested objects become reactive too; arrays are always
+        // replaced wholesale by the device code, so they stay raw.
+        return v && typeof v === 'object' && !Array.isArray(v) ? wrap(v as object) : v;
+      },
+      set(target, key, value, recv) {
+        const prev = Reflect.get(target, key, recv);
+        const ok = Reflect.set(target, key, value, recv);
+        if (prev !== value) emit();
+        return ok;
+      },
+    });
+    proxies.set(obj, p);
+    return p;
+  };
+
+  return {
+    state: wrap(initial),
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    version: () => version,
+  };
 }
 
-let storePromise: Promise<Store | null> | null = null;
+export type ReactiveStore<T extends object> = ReturnType<typeof createReactiveStore<T>>;
 
-async function getStore(): Promise<Store | null> {
-  if (!isTauriRuntime()) return null;
-  if (!storePromise) {
-    storePromise = load(STORE_FILE, { autoSave: true, defaults: {} }).catch(() => null);
-  }
-  return storePromise;
-}
-
-export async function getStoredValue<T>(key: string, fallback: T): Promise<T> {
-  const store = await getStore();
-  if (store) {
-    try {
-      const val = await store.get<T>(key);
-      return val !== undefined && val !== null ? val : fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  if (typeof localStorage !== 'undefined') {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as T) : fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  return fallback;
-}
-
-export async function setStoredValue<T>(key: string, value: T): Promise<void> {
-  const store = await getStore();
-  if (store) {
-    try {
-      await store.set(key, value);
-      await store.save();
-      return;
-    } catch {
-      // fallback below
-    }
-  }
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch {
-      // ignore storage quota errors
-    }
-  }
-}
-
-export async function removeStoredValue(key: string): Promise<void> {
-  const store = await getStore();
-  if (store) {
-    try {
-      await store.delete(key);
-      await store.save();
-      return;
-    } catch {
-      // fallback below
-    }
-  }
-  if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(key);
-  }
+/** Re-render when the store changes; returns its (mutable) state. */
+export function useStore<T extends object>(store: ReactiveStore<T>): T {
+  const [, setV] = useState(0);
+  useEffect(() => store.subscribe(() => setV(store.version())), [store]);
+  return store.state;
 }

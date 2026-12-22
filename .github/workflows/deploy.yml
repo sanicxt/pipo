@@ -1,7 +1,9 @@
 name: Build and Deploy Pipo
 
-# Every push to main builds the site, firmware and Android APK, then tags the
-# commit (next patch version) and publishes a GitHub Release with the builds.
+# Every push to main builds and deploys the web app (GitHub Pages), builds the
+# firmware and the Lynx Android APK, then tags the commit (next patch version)
+# and publishes a GitHub Release with the APK and the firmware .bin files.
+# Pushing a v* tag by hand builds and releases that version (no Pages deploy).
 # Tags made here use GITHUB_TOKEN, which does not trigger another run.
 on:
   push:
@@ -55,7 +57,7 @@ jobs:
 
   web-build:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    needs: [version]
+    needs: [version, firmware-build]
     runs-on: ubuntu-latest
 
     steps:
@@ -85,12 +87,29 @@ jobs:
         working-directory: pipo
         env:
           BASE_PATH: '/${{ github.event.repository.name }}'
-        run: bun run build:pages
+        run: bun run build:web
+
+      # The web app updates Pipo from here: release downloads send no CORS
+      # headers, so it can't fetch the release's .bin itself.
+      - name: Download firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-build
+          path: fw
+
+      - name: Add firmware to the site
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p pipo/dist-web/firmware
+          cp fw/pipo_idf.bin pipo/dist-web/firmware/pipo-esp32c3-ota.bin
+          printf '{"version":"%s","file":"pipo-esp32c3-ota.bin"}\n' "$VERSION" > pipo/dist-web/firmware/firmware.json
+          cat pipo/dist-web/firmware/firmware.json
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: pipo/build
+          path: pipo/dist-web
 
   deploy-web:
     runs-on: ubuntu-latest
@@ -110,6 +129,7 @@ jobs:
         uses: actions/deploy-pages@v4
 
   firmware-build:
+    needs: [version]
     runs-on: ubuntu-latest
 
     steps:
@@ -118,12 +138,23 @@ jobs:
         with:
           submodules: 'recursive'
 
+      # ESP-IDF stamps the app image with version.txt (otherwise git describe);
+      # the firmware reports it as "fw" in its sync JSON and the app compares
+      # it with the latest release.
+      - name: Stamp version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: echo "$VERSION" > version.txt
+
+      # merge-bin writes build/merged-binary.bin: bootloader, partition table,
+      # OTA data and app in one image that flashes at 0x0.
       - name: Build with ESP-IDF
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v6.1.1
           target: esp32c3
           path: '.'
+          command: idf.py build && idf.py merge-bin
 
       - name: Archive build output artifacts
         uses: actions/upload-artifact@v4
@@ -133,6 +164,8 @@ jobs:
             build/bootloader/bootloader.bin
             build/partition_table/partition-table.bin
             build/*.bin
+            build/flash_args
+          if-no-files-found: error
 
   android-build:
     name: Android APK (aarch64)
@@ -155,75 +188,52 @@ jobs:
         with:
           bun-version: latest
 
-      # The image ships the SDK but not the NDK, which Rust needs to cross-compile.
-      - name: Install Android NDK
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-37" "ndk;28.2.13676358"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Accept SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: pipo/src-tauri -> target
-
-      - name: Install frontend dependencies
+      - name: Install dependencies
         working-directory: pipo
         run: bun install --frozen-lockfile
 
-      # Tauri derives the Android versionName and versionCode from this, so each
-      # release installs as an update over the last.
+      # The bundle shows this version on the Device tab; Gradle takes it as
+      # versionName and derives versionCode, so each release installs as an update.
       - name: Stamp version
         working-directory: pipo
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          bun -e 'for (const f of ["package.json", "src-tauri/tauri.conf.json"]) { const j = await Bun.file(f).json(); j.version = process.env.VERSION; await Bun.write(f, JSON.stringify(j, null, 2) + "\n"); }'
+        run: bun -e 'const f = "package.json"; const j = await Bun.file(f).json(); j.version = process.env.VERSION; await Bun.write(f, JSON.stringify(j, null, 2) + "\n");'
 
-      - name: Configure release signing (if secrets are set)
-        id: signing
+      - name: Build the Lynx bundle
+        working-directory: pipo
+        run: bun run build
+
+      - name: Write the release keystore (if secrets are set)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > pipo/src-tauri/gen/android/release.keystore
-            cat > pipo/src-tauri/gen/android/keystore.properties <<EOF
-          storeFile=release.keystore
-          storePassword=$KEYSTORE_PASS
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASS
-          EOF
-            echo "signed=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "PIPO_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
           else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "No Android signing secrets configured; building debug-signed APK."
+            echo "No Android signing secrets configured; the release APK is debug-signed."
           fi
 
-      - name: Build signed release APK
-        if: steps.signing.outputs.signed == 'true'
-        working-directory: pipo
-        run: bun run tauri android build --apk --target aarch64
-
-      - name: Build debug-signed APK (fallback when unsigned)
-        if: steps.signing.outputs.signed != 'true'
-        working-directory: pipo
-        run: bun run tauri android build --debug --apk --target aarch64
+      # Without all four PIPO_* values Gradle signs the release with the debug key.
+      - name: Build release APK
+        working-directory: pipo/android
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PIPO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PIPO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PIPO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease -PversionName="$VERSION"
 
       - name: Name the APK
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p dist
-          apk=$(ls pipo/src-tauri/gen/android/app/build/outputs/apk/universal/*/*.apk | head -n1)
-          cp "$apk" "dist/pipo-$VERSION-android-aarch64.apk"
+          cp pipo/android/app/build/outputs/apk/release/*.apk "dist/pipo-$VERSION-android-aarch64.apk"
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
@@ -246,13 +256,20 @@ jobs:
         with:
           path: artifacts
 
+      # Every release carries the firmware as plain .bin files:
+      #   -ota.bin   the app image, for Device > Firmware update in the app
+      #   -full.bin  the merged image, flash at 0x0 on a new board
+      #   .zip       the separate parts and flash_args, for esptool by hand
       - name: Package firmware
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p dist
+          fw=artifacts/firmware-build
           cp artifacts/pipo-android-aarch64/*.apk dist/
-          (cd artifacts/firmware-build && zip -qr "$GITHUB_WORKSPACE/dist/pipo-$VERSION-firmware-esp32c3.zip" .)
+          cp "$fw/pipo_idf.bin" "dist/pipo-$VERSION-esp32c3-ota.bin"
+          cp "$fw/merged-binary.bin" "dist/pipo-$VERSION-esp32c3-full.bin"
+          (cd "$fw" && zip -qr "$GITHUB_WORKSPACE/dist/pipo-$VERSION-firmware-esp32c3.zip" . -x merged-binary.bin)
           ls -l dist
 
       # Creates the tag on this commit if it doesn't exist yet.
@@ -263,4 +280,11 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Pipo ${{ needs.version.outputs.version }}
           generate_release_notes: true
+          body: |
+            **Android:** install `pipo-${{ needs.version.outputs.version }}-android-aarch64.apk`.
+            **Web:** https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/ (installable as an app).
+            **Firmware (ESP32-C3):**
+            - Update an existing Pipo from the app (Device > Firmware > Update) with `pipo-${{ needs.version.outputs.version }}-esp32c3-ota.bin`.
+            - Flash a new board with `pipo-${{ needs.version.outputs.version }}-esp32c3-full.bin` at `0x0`:
+              `esptool --chip esp32c3 write-flash 0x0 pipo-${{ needs.version.outputs.version }}-esp32c3-full.bin`
           files: dist/*

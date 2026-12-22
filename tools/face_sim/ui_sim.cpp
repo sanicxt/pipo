@@ -1,10 +1,11 @@
-// Renders the boot, sleep, menu and clock screens (ui_screens.cpp) on the host.
+// Renders the boot, sleep, menu, clock and notification screens on the host.
 //
-//   build/face_sim/ui_sim <boot|sleep|menu|clock> out.bin
+//   build/face_sim/ui_sim <boot|sleep|menu|clock|notify> out.bin
 //   python3 tools/face_sim/render.py out.bin out
 //
 // Frames are 33 ms apart, like the device main loop.
 
+#include "pipo/notification_overlay.hpp"
 #include "pipo/ui_screens.hpp"
 #include "sim_backend.hpp"
 
@@ -100,11 +101,46 @@ void clock(SimDisplayBackend& d) {
     }
 }
 
+// A message, a long message, a call (answered after a while) and a
+// calendar event, each shown the way the main loop draws the overlay.
+void notify(SimDisplayBackend& d) {
+    NotificationOverlay n;
+    uint32_t t = 0;
+    auto run = [&](uint32_t ms) {
+        for (uint32_t end = t + ms; t < end && n.active; t += kFrameMs) {
+            if (n.expired(t)) n.dismiss();
+            if (!n.active) break;
+            d.clear();
+            draw_notification(d, n, t, "14:37");
+            d.send_buffer();
+        }
+    };
+    n.show_msg("whatsapp", "Mom: Dinner is ready, come down!", icon_for_app("whatsapp"), t, 5000);
+    run(5000);
+    n.show_msg("discord",
+               "Alex: did you see the new build? the face looks so much better now, the eyes "
+               "\xE2\x80\x9Cpop\xE2\x80\x9D and the caf\xC3\xA9 demo is done \xF0\x9F\x8E\x89 \xE2\x80\xA6",
+               icon_for_app("discord"), t, 6000);
+    run(6000);
+    n.show_msg("email", "Your package has shipped", icon_for_app("email"), t, 3000);
+    run(3000);
+    n.show_call("Bestie", icon_for_app("phone"), t);
+    run(4200);
+    n.end_call(t);
+    run(2000);
+    n.show_call("Dr. Alexandra Montgomery-Smith", icon_for_app("whatsapp"), t);
+    run(4000);
+    n.end_call(t);
+    run(2000);
+    n.show_cal("Design review", "Today 15:30 - Room 4B", icon_for_app("calendar"), t, 4000);
+    run(4000);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <boot|sleep|menu|clock> <out.bin>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <boot|sleep|menu|clock|notify> <out.bin>\n", argv[0]);
         return 1;
     }
     FILE* out = std::fopen(argv[2], "wb");
@@ -115,6 +151,7 @@ int main(int argc, char** argv) {
     else if (which == "menu") menu(d);
     else if (which == "sleep") sleep(d);
     else if (which == "clock") clock(d);
+    else if (which == "notify") notify(d);
     else {
         std::fprintf(stderr, "unknown screen\n");
         return 1;

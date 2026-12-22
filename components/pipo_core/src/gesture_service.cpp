@@ -11,17 +11,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-namespace {
-
-}  // namespace
-
 namespace pipo {
 
 void GestureService::start(bool dummy_enabled, int i2c_sda_pin, int i2c_scl_pin,
                            DisplayBackend* display,
                            std::function<uint8_t(int)> touch_probe) {
     dummy_enabled_ = dummy_enabled;
-    last_emit_ms_ = 0;
     i2c_sda_pin_ = i2c_sda_pin;
     i2c_scl_pin_ = i2c_scl_pin;
 
@@ -69,9 +64,9 @@ void GestureService::set_matching_enabled(bool enabled) {
         } else if (!enabled) {
             ESP_LOGI("pipo_gest", "Gestures disabled: Sleeping MPU");
             mpu_.sleep();
-            state_ = State::kReady;
         }
     }
+    if (!enabled) reset_classifier();
 }
 
 void GestureService::set_suspended(bool suspended) {
@@ -83,89 +78,48 @@ void GestureService::set_suspended(bool suspended) {
         if (suspended) {
             ESP_LOGI("pipo_gest", "System suspended: Sleeping MPU");
             mpu_.sleep();
-            state_ = State::kReady;
-        } 
+        }
         // If we are resuming, only wake if user enabled gestures
         else if (matching_enabled_) {
             ESP_LOGI("pipo_gest", "System resumed: Waking MPU");
             mpu_.wake();
         }
     }
+    if (suspended) reset_classifier();
 }
 
-std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
-    if (calibrating()) return "";
-    if (!matching_enabled_ || suspended_) {
-        return "";
-    }
+GestureThresholds GestureService::thresholds() const {
+    GestureThresholds t;
+    t.shake_dps = std::max(shake_threshold_, 20.0f);
+    t.pat_g = std::max(pat_threshold_, 0.05f);
+    t.swipe_g = std::max(swipe_threshold_, 0.05f);
+    t.touch_ratio = touch_ratio_threshold_;
+    t.pickup_deg = std::max(pickup_tilt_deg_, 5.0f);
+    t.min_taps = touch_min_taps_;
+    t.confidence_pct = confidence_percent_;
+    t.menu_hold_ms = menu_hold_ms_;
+    return t;
+}
 
-    // Touch-only mode: no gyro present, pat is detected from tap count alone.
-    if (!mpu_available_ || !mpu_calibrated_) {
-        const bool rising = !was_touching_ && touch_active;
-        const bool falling = was_touching_ && !touch_active;
+void GestureService::reset_classifier() {
+    classifier_.reset();
+    state_ = State::kReady;
+}
 
-        switch (state_) {
-            case State::kReady: {
-                if (rising) {
-                    tap_count_ = 1;
-                    state_ = State::kSampling;
-                    state_start_ms_ = now_ms;
-                    ESP_LOGI("pipo_gest", "LIFE: READY -> SAMPLING (touch, 800ms)");
-                }
-                break;
-            }
+ImuSample GestureService::to_sample(const ImuFrame& f) {
+    ImuSample s;
+    s.ax = f.ax;
+    s.ay = f.ay;
+    s.az = f.az;
+    s.gx = f.gx;
+    s.gy = f.gy;
+    s.gz = f.gz;
+    s.pitch = f.pitch;
+    s.roll = f.roll;
+    return s;
+}
 
-            case State::kSampling: {
-                if (falling) {
-                    tap_count_++;
-                } else if (rising) {
-                    tap_count_++;
-                    state_start_ms_ = now_ms;
-                }
-                if (now_ms - state_start_ms_ >= 800) {
-                    std::string result = classify();
-                    if (!result.empty()) {
-                        state_ = State::kActive;
-                        state_start_ms_ = now_ms;
-                        ESP_LOGI("pipo_gest", "LIFE: SAMPLING -> ACTIVE (Duration: %ums)", (unsigned)reaction_time_ms_);
-                        return result;
-                    } else {
-                        state_ = State::kReady;
-                        tap_count_ = 0;
-                        ESP_LOGI("pipo_gest", "LIFE: SAMPLING -> READY (No match)");
-                    }
-                }
-                break;
-            }
-
-            case State::kActive: {
-                if (now_ms - state_start_ms_ >= reaction_time_ms_) {
-                    state_ = State::kCooldown;
-                    state_start_ms_ = now_ms;
-                    ESP_LOGI("pipo_gest", "LIFE: ACTIVE -> COOLDOWN (Lockout: %ums)", (unsigned)cooldown_ms_);
-                    return "neutral";
-                }
-                break;
-            }
-
-            case State::kCooldown: {
-                if (now_ms - state_start_ms_ >= cooldown_ms_) {
-                    state_ = State::kReady;
-                    tap_count_ = 0;
-                    ESP_LOGI("pipo_gest", "LIFE: COOLDOWN -> READY");
-                }
-                break;
-            }
-        }
-
-        was_touching_ = touch_active;
-        return "";
-    }
-
-    if (now_ms - last_mpu_read_ms_ < 20) {
-        return "";
-    }
-    last_mpu_read_ms_ = now_ms;
+bool GestureService::read_imu_batch() {
     if (!read_mpu_sample()) {
         // A dead/unpowered MPU drags the shared I2C bus and corrupts the
         // display, so stop polling it after consecutive failures.
@@ -174,124 +128,99 @@ std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
             mpu_calibrated_ = false;
             ESP_LOGW("pipo_gest", "MPU unresponsive, degrading to touch-only mode");
         }
-        return "";
+        return false;
     }
     mpu_fail_count_ = 0;
+    return true;
+}
 
-    const auto& d = mpu_.data();
-    
-    // Baselines
-    az_lp_ = az_lp_ * 0.95f + d.azG * 0.05f; 
-    ax_lp_ = ax_lp_ * 0.95f + d.axG * 0.05f;
-    ay_lp_ = ay_lp_ * 0.95f + d.ayG * 0.05f;
+void GestureService::log_decision(const GestureDecision& d) {
+    char buf[200];
+    int len = std::snprintf(buf, sizeof(buf), "classify:");
+    for (int i = 0; i < kLabelCount && len < static_cast<int>(sizeof(buf)) - 16; ++i) {
+        if (d.scores[i] >= 0.3f) {
+            len += std::snprintf(buf + len, sizeof(buf) - len, " %s=%.2f", labels_[i], (double)d.scores[i]);
+        }
+    }
+    const char* winner = d.kind == GestureKind::kNone ? "none" : labels_[static_cast<int>(d.kind)];
+    ESP_LOGI("pipo_gest", "%s taps=%u rev=%u conf=%u%% -> %s", buf, (unsigned)d.taps, (unsigned)d.reversals,
+             (unsigned)d.confidence, winner);
+    if (!debug_) return;
 
-    const bool currently_tilted = (std::abs(d.pitch) > pickup_tilt_deg_ || std::abs(d.roll) > pickup_tilt_deg_);
-    const float gyro_mag = std::sqrt(d.gxDps * d.gxDps + d.gyDps * d.gyDps + d.gzDps * d.gzDps);
-    const float az_delta = d.azG - az_lp_;
-    const float axy_delta = std::max(std::abs(d.axG - ax_lp_), std::abs(d.ayG - ay_lp_));
+    // Kept under ~180 bytes so it fits one notification.
+    char line[240];
+    int n = std::snprintf(line, sizeof(line),
+                          "gdbg:%s c%u w%u g%.0f z%.2f xy%.2f t%.0f y%.0f tp%u%s st%u r%u/%u k%u |",
+                          winner, (unsigned)d.confidence, (unsigned)d.window_ms, (double)d.peak_gyro,
+                          (double)d.peak_z, (double)d.peak_xy, (double)d.peak_tilt, (double)d.yaw,
+                          (unsigned)d.touch_pct, d.touched ? "T" : "", (unsigned)d.strong_ms,
+                          (unsigned)d.reversals, (unsigned)d.soft_reversals, (unsigned)d.taps);
+    for (int i = 0; i < kLabelCount && n < static_cast<int>(sizeof(line)) - 14; ++i) {
+        if (d.scores[i] >= 0.1f) {
+            n += std::snprintf(line + n, sizeof(line) - n, " %.4s%.2f", labels_[i], (double)d.scores[i]);
+        }
+    }
+    debug_line_ = line;
+}
 
-    // --- State Machine ---
+std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
+    if (calibrating()) return "";
+    if (!matching_enabled_ || suspended_) {
+        return "";
+    }
+
+    const GestureThresholds t = thresholds();
+    GestureDecision d;
+    if (mpu_available_ && mpu_calibrated_) {
+        if (now_ms - last_mpu_read_ms_ < 20) {
+            return "";
+        }
+        last_mpu_read_ms_ = now_ms;
+        if (!read_imu_batch()) return "";
+        // Every FIFO sample since the last frame, 5 ms apart and ending now.
+        // The classifier keeps its baselines current during a reaction but
+        // only opens a new window once Pipo is ready again.
+        const int n = mpu_.batch_size();
+        for (int i = 0; i < n; ++i) {
+            const ImuSample s = to_sample(mpu_.batch(i));
+            const uint32_t at = now_ms - static_cast<uint32_t>((n - 1 - i) * Mpu6050AhrsNg::kSamplePeriodMs);
+            const bool armed = state_ == State::kReady && !d.decided;
+            const GestureDecision r = classifier_.update(at, &s, touch_active, t, armed);
+            if (r.decided && !d.decided) d = r;
+        }
+    } else {
+        // Without a working IMU the classifier only sees the touch sensor,
+        // so taps still make a pat.
+        d = classifier_.update(now_ms, nullptr, touch_active, t, state_ == State::kReady);
+    }
 
     switch (state_) {
-        case State::kReady: {
-            bool impulse = (gyro_mag > (shake_threshold_ * 0.75f) || std::abs(az_delta) > (pat_threshold_ * 0.8f) || axy_delta > (swipe_threshold_ * 0.8f) || (currently_tilted != was_tilted_));
-            if (impulse) {
-                state_ = State::kSampling;
+        case State::kReady:
+            if (!d.decided) break;
+            log_decision(d);
+            if (d.kind != GestureKind::kNone) {
+                event_ = labels_[static_cast<int>(d.kind)];
+                state_ = State::kActive;
                 state_start_ms_ = now_ms;
-                window_stats_.reset();
-                ESP_LOGI("pipo_gest", "LIFE: READY -> SAMPLING (800ms)");
+                return actions_[static_cast<int>(d.kind)];
             }
             break;
-        }
 
-        case State::kSampling: {
-            window_stats_.total_samples++;
-            if (touch_active) window_stats_.touch_samples++;
-            if (gyro_mag > window_stats_.max_gyro) window_stats_.max_gyro = gyro_mag;
-            if (az_delta > window_stats_.max_az_delta) window_stats_.max_az_delta = az_delta;
-            if (axy_delta > window_stats_.max_axy_delta) window_stats_.max_axy_delta = axy_delta;
-            if (currently_tilted && !was_tilted_) window_stats_.tilt_triggered = true;
-
-            if (now_ms - state_start_ms_ >= 800) {
-                std::string result = classify();
-                if (!result.empty()) {
-                    state_ = State::kActive;
-                    state_start_ms_ = now_ms;
-                    ESP_LOGI("pipo_gest", "LIFE: SAMPLING -> ACTIVE (Duration: %ums)", (unsigned)reaction_time_ms_);
-                    return result;
-                } else {
-                    state_ = State::kReady;
-                    ESP_LOGI("pipo_gest", "LIFE: SAMPLING -> READY (No match)");
-                }
-            }
-            break;
-        }
-
-        case State::kActive: {
-            // Wait for Expression Duration (rt)
+        case State::kActive:
+            // Hold the reaction for rt, then go back to neutral.
             if (now_ms - state_start_ms_ >= reaction_time_ms_) {
                 state_ = State::kCooldown;
                 state_start_ms_ = now_ms;
-                ESP_LOGI("pipo_gest", "LIFE: ACTIVE -> COOLDOWN (Lockout: %ums)", (unsigned)cooldown_ms_);
-                return "neutral"; // Return to neutral automatically
+                return "neutral";
             }
             break;
-        }
 
-        case State::kCooldown: {
-            // Wait for Cooldown (cd)
+        case State::kCooldown:
             if (now_ms - state_start_ms_ >= cooldown_ms_) {
                 state_ = State::kReady;
-                ESP_LOGI("pipo_gest", "LIFE: COOLDOWN -> READY");
             }
             break;
-        }
     }
-
-    was_touching_ = touch_active;
-    was_tilted_ = currently_tilted;
-    return "";
-}
-
-std::string GestureService::classify() {
-    if (!mpu_available_ || !mpu_calibrated_) {
-        if (tap_count_ >= touch_min_taps_) {
-            ESP_LOGI("pipo_gest", "ALGO EVAL: TOUCH taps=%u min=%u -> pat", (unsigned)tap_count_, (unsigned)touch_min_taps_);
-            return actions_[0];
-        }
-        ESP_LOGI("pipo_gest", "ALGO: DISCARDED (Below Confidence)");
-        return "";
-    }
-
-    float touch_ratio = (float)window_stats_.touch_samples / (float)window_stats_.total_samples;
-    
-    ESP_LOGI("pipo_gest", "ALGO EVAL: G=%.1f, AZ=%.2f, AXY=%.2f, T=%.2f, Tilt=%d", 
-             window_stats_.max_gyro, window_stats_.max_az_delta, 
-             window_stats_.max_axy_delta, touch_ratio, window_stats_.tilt_triggered);
-
-    // Rule 1: Shake (Violent energy)
-    if (window_stats_.max_gyro > shake_threshold_) {
-        return actions_[1]; // shake
-    }
-
-    // Rule 2: Pat (Vertical impulse dominant + touch contact)
-    if (window_stats_.max_az_delta > pat_threshold_ && touch_ratio > touch_ratio_threshold_ &&
-        window_stats_.max_az_delta > window_stats_.max_axy_delta * 1.5f) {
-        return actions_[0]; // pat
-    }
-
-    // Rule 3: Pickup (Priority 3, after Pat)
-    if (window_stats_.tilt_triggered) {
-        return actions_[3]; // pickup
-    }
-
-    // Rule 4: Swipe (Horizontal impulse dominant + touch contact)
-    if (window_stats_.max_axy_delta > swipe_threshold_ && touch_ratio > touch_ratio_threshold_ &&
-        window_stats_.max_axy_delta > window_stats_.max_az_delta * 1.5f) {
-        return actions_[2]; // swipe
-    }
-
-    ESP_LOGI("pipo_gest", "ALGO: DISCARDED (Below Confidence)");
     return "";
 }
 
@@ -307,6 +236,11 @@ void GestureService::start_calibration(int gesture_index, uint32_t now_ms) {
     calib_.phase = CalibrationPhase::kWait;
     calib_.phase_start_ms = now_ms;
     calib_.calib_start_ms = now_ms;
+    const float current[4] = {pat_threshold_, shake_threshold_, swipe_threshold_, pickup_tilt_deg_};
+    calib_.old_threshold = (gesture_index == 0 && !(mpu_available_ && mpu_calibrated_))
+                               ? static_cast<float>(touch_min_taps_)
+                               : current[gesture_index];
+    reset_classifier();
 
     if (mpu_available_) mpu_.wake();
     ESP_LOGI("pipo_gest", "CAL: Starting calibration for gesture[%d] %s",
@@ -324,7 +258,7 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
 
     const uint32_t elapsed_total = now_ms - calib_.calib_start_ms;
     if (elapsed_total > CalibrationState::kTotalTimeoutMs) {
-        ESP_LOGW("pipo_gest", "CAL: Timeout after %ums — aborting", 
+        ESP_LOGW("pipo_gest", "CAL: Timeout after %ums — aborting",
                  static_cast<unsigned>(elapsed_total));
         calib_.reset();
         if (mpu_available_ && !matching_enabled_) mpu_.sleep();
@@ -332,6 +266,7 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
     }
 
     // Touch-only calibration: no gyro present, only pat (index 0) is supported.
+    // It times a few seconds of tapping and sets how many taps make a pat.
     if (!mpu_available_ || !mpu_calibrated_) {
         if (calib_.gesture_index != 0) {
             ESP_LOGW("pipo_gest", "CAL: gesture[%d] %s not supported without IMU",
@@ -340,71 +275,71 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
             return "{\"type\":\"cal\",\"phase\":\"timeout\"}";
         }
 
-        const bool rising = !was_touching_ && touch_active;
-        const bool falling = was_touching_ && !touch_active;
+        const bool rising = !calib_.was_touch && touch_active;
+        const bool falling = calib_.was_touch && !touch_active;
+        calib_.was_touch = touch_active;
+        if (rising) calib_.press_ms = now_ms;
+        const bool tap = falling && now_ms - calib_.press_ms <= GestureClassifier::kTapMaxMs;
 
         switch (calib_.phase) {
-            case CalibrationPhase::kWait: {
+            case CalibrationPhase::kWait:
                 if (rising) {
                     calib_.phase = CalibrationPhase::kCapturing;
                     calib_.phase_start_ms = now_ms;
                     calib_.capture_ms = 0;
-                    calib_.tap_count = 1;
+                    calib_.tap_count = 0;
                     calib_.peak_value = 0.0f;
-                    ESP_LOGI("pipo_gest", "CAL: NOW CAPTURING — tap the device %s",
-                             labels_[calib_.gesture_index]);
+                    ESP_LOGI("pipo_gest", "CAL: NOW CAPTURING — tap the device");
                 }
                 break;
-            }
 
             case CalibrationPhase::kCapturing: {
-                if (falling) {
+                if (tap && calib_.tap_count < 255) {
                     calib_.tap_count++;
-                } else if (rising) {
-                    calib_.tap_count++;
+                    calib_.peak_value = calib_.tap_count;
                 }
                 calib_.capture_ms = now_ms - calib_.phase_start_ms;
 
                 if (calib_.capture_ms >= CalibrationState::kCaptureMs) {
-                    const int taps = std::max(1, static_cast<int>(calib_.tap_count));
-                    const uint8_t new_min = static_cast<uint8_t>(
-                        std::max(1, static_cast<int>(std::round(taps * CalibrationState::kThresholdRatio))));
-                    set_touch_min_taps(new_min);
-                    calib_.new_threshold = static_cast<float>(new_min);
+                    // Taps that land in one classifier window at the user's
+                    // pace, scaled like the IMU thresholds.
+                    const float per_window = calib_.tap_count * 600.0f / CalibrationState::kCaptureMs;
+                    set_touch_min_taps(static_cast<uint8_t>(std::clamp(
+                        static_cast<int>(std::lround(per_window * CalibrationState::kThresholdRatio)), 1, 3)));
+                    calib_.new_threshold = static_cast<float>(touch_min_taps_);
                     calib_.phase = CalibrationPhase::kComplete;
-                    ESP_LOGI("pipo_gest", "CAL: COMPLETE — gesture[0] taps=%d new_min_taps=%u",
-                             taps, (unsigned)new_min);
+                    ESP_LOGI("pipo_gest", "CAL: COMPLETE — gesture[0] taps=%u new_min_taps=%u",
+                             (unsigned)calib_.tap_count, (unsigned)touch_min_taps_);
                     return calibration_status_json();
                 }
                 break;
             }
 
-            case CalibrationPhase::kComplete:
-                return "";
-
             default:
                 break;
         }
-
-        was_touching_ = touch_active;
         return "";
     }
 
-    // Rate-limit IMU reads to 50 Hz
     if (now_ms - last_mpu_read_ms_ < 20) return "";
     last_mpu_read_ms_ = now_ms;
     if (!read_mpu_sample()) return "";
 
+    // Same features the classifier scores, peak over this frame's samples,
+    // so the thresholds line up.
+    const GestureThresholds th = thresholds();
+    float vertical = 0.0f, gyro = 0.0f, horizontal = 0.0f;
+    const int n = mpu_.batch_size();
+    for (int i = 0; i < n; ++i) {
+        const ImuSample smp = to_sample(mpu_.batch(i));
+        const uint32_t at = now_ms - static_cast<uint32_t>((n - 1 - i) * Mpu6050AhrsNg::kSamplePeriodMs);
+        classifier_.update(at, &smp, touch_active, th, false);
+        vertical = std::max(vertical, classifier_.last_vertical());
+        gyro = std::max(gyro, classifier_.last_gyro());
+        horizontal = std::max(horizontal, classifier_.last_horizontal());
+    }
     const auto& d = mpu_.data();
-
-    const float gyro_mag = std::sqrt(d.gxDps * d.gxDps + d.gyDps * d.gyDps + d.gzDps * d.gzDps);
-    const float az_delta_raw = d.azG - az_lp_;
-    const float axy_mag = std::max(std::abs(d.axG - ax_lp_), std::abs(d.ayG - ay_lp_));
-    const float tilt_mag = std::max(std::abs(d.pitch), std::abs(d.roll));
-
-    az_lp_ = az_lp_ * 0.95f + d.azG * 0.05f;
-    ax_lp_ = ax_lp_ * 0.95f + d.axG * 0.05f;
-    ay_lp_ = ay_lp_ * 0.95f + d.ayG * 0.05f;
+    const float tilt = std::max(std::fabs(d.pitch), std::fabs(d.roll));
 
     switch (calib_.phase) {
         case CalibrationPhase::kWait: {
@@ -413,6 +348,7 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
                 calib_.phase_start_ms = now_ms;
                 calib_.capture_ms = 0;
                 calib_.peak_value = 0.0f;
+                calib_.start_tilt = tilt;
                 ESP_LOGI("pipo_gest", "CAL: NOW CAPTURING — perform gesture %s",
                          labels_[calib_.gesture_index]);
             }
@@ -425,10 +361,10 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
 
             float feature = 0.0f;
             switch (calib_.gesture_index) {
-                case 0: feature = az_delta_raw; break;
-                case 1: feature = gyro_mag;     break;
-                case 2: feature = axy_mag;      break;
-                case 3: feature = tilt_mag;     break;
+                case 0: feature = vertical;   break;
+                case 1: feature = gyro;       break;
+                case 2: feature = horizontal; break;
+                case 3: feature = tilt - calib_.start_tilt;      break;
             }
             if (feature > calib_.peak_value) calib_.peak_value = feature;
 
@@ -438,6 +374,10 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
 
             if (calib_.capture_ms >= CalibrationState::kCaptureMs) {
                 float new_thresh = calib_.peak_value * CalibrationState::kThresholdRatio;
+                // A capture without the gesture would make every twitch
+                // count; keep the threshold above the noise floor.
+                static constexpr float kFloor[4] = {0.12f, 60.0f, 0.15f, 10.0f};
+                new_thresh = std::max(new_thresh, kFloor[calib_.gesture_index]);
                 calib_.new_threshold = new_thresh;
                 switch (calib_.gesture_index) {
                     case 0: pat_threshold_ = new_thresh;   break;
@@ -452,9 +392,6 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
             }
             break;
         }
-
-        case CalibrationPhase::kComplete:
-            return "";
 
         default:
             break;
@@ -474,20 +411,12 @@ std::string GestureService::calibration_status_json() const {
         default: break;
     }
 
-    float current_thresh = 0.0f;
-    switch (calib_.gesture_index) {
-        case 0: current_thresh = pat_threshold_;   break;
-        case 1: current_thresh = shake_threshold_; break;
-        case 2: current_thresh = swipe_threshold_; break;
-        case 3: current_thresh = pickup_tilt_deg_; break;
-    }
-
     char buf[256];
     std::snprintf(buf, sizeof(buf),
                   "{\"type\":\"cal\",\"phase\":\"%s\",\"gesture\":\"%s\",\"peak\":%.2f,"
                   "\"new\":%.2f,\"old\":%.2f,\"ratio\":%.2f,\"capture_ms\":%u,\"samples\":%d}",
                   phase_str, gesture_name,
-                  calib_.peak_value, calib_.new_threshold, current_thresh,
+                  calib_.peak_value, calib_.new_threshold, calib_.old_threshold,
                   CalibrationState::kThresholdRatio,
                   static_cast<unsigned>(calib_.capture_ms), calib_.sample_count);
     return buf;
@@ -514,8 +443,8 @@ bool GestureService::init_mpu(int i2c_sda_pin, int i2c_scl_pin, DisplayBackend* 
         if (touch_probe) {
             touch_probe(pct);
         }
-        // The sensor makes a new sample every 1 ms; spacing the reads out
-        // averages over ~0.6 s of real data instead of re-reading one sample.
+        // Spacing the reads out averages over ~0.6 s of real data (the sensor
+        // makes a new sample every 5 ms) instead of re-reading one sample.
         esp_rom_delay_us(1000);
         ++guard;
     }
@@ -539,13 +468,6 @@ bool GestureService::read_mpu_sample() {
     if (!mpu_.update()) {
         return false;
     }
-    const auto& d = mpu_.data();
-    gx_dps_ = d.gxDps;
-    gy_dps_ = d.gyDps;
-    gz_dps_ = d.gzDps;
-    ax_g_ = d.axG;
-    ay_g_ = d.ayG;
-    az_g_ = d.azG;
     return true;
 }
 
@@ -577,15 +499,30 @@ std::string GestureService::action(int index) const {
 }
 
 std::string GestureService::list_json() const {
-    char buf[640];
-    std::snprintf(buf, sizeof(buf),
-                  "[{\"n\":\"%s\",\"a\":\"%s\"},{\"n\":\"%s\",\"a\":\"%s\"},{\"n\":\"%s\",\"a\":\"%s\"},{\"n\":\"%s\",\"a\":\"%s\"}]",
-                  labels_[0], actions_[0].c_str(), labels_[1], actions_[1].c_str(), labels_[2], actions_[2].c_str(), labels_[3], actions_[3].c_str());
-    return buf;
+    std::string out = "[";
+    for (int i = 0; i < kLabelCount; ++i) {
+        if (i > 0) out += ',';
+        out += "{\"n\":\"";
+        out += labels_[i];
+        out += "\",\"a\":\"";
+        out += actions_[i];
+        out += "\"}";
+    }
+    out += ']';
+    return out;
+}
+
+std::string GestureService::actions_csv() const {
+    std::string out;
+    for (int i = 0; i < kLabelCount; ++i) {
+        if (i > 0) out += ',';
+        out += actions_[i];
+    }
+    return out;
 }
 
 std::string GestureService::settings_json() const {
-    char buf[1024];
+    char buf[1536];
     std::snprintf(buf, sizeof(buf),
                   "{\"gm\":%d,\"gi\":%d,\"rt\":%u,\"cf\":%u,\"cd\":%u,\"gst\":%.1f,\"gpt\":%.2f,\"gvt\":%.2f,\"gtt\":%.2f,\"gtd\":%.1f,\"map\":%s}",
                   matching_enabled_ ? 1 : 0,

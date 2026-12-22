@@ -170,6 +170,23 @@ uint32_t ClockService::seconds_of_day() const {
     return static_cast<uint32_t>(tm_value.tm_hour * 3600 + tm_value.tm_min * 60 + tm_value.tm_sec);
 }
 
+void ClockService::format_time(char* out, size_t out_size) const {
+    if (out_size == 0) return;
+    if (!has_time_) {
+        out[0] = '\0';
+        return;
+    }
+    const uint32_t sod = seconds_of_day();
+    unsigned hh = sod / 3600U;
+    const unsigned mm = (sod % 3600U) / 60U;
+    if (use_24_hour_) {
+        std::snprintf(out, out_size, "%02u:%02u", hh, mm);
+    } else {
+        hh %= 12U;
+        std::snprintf(out, out_size, "%u:%02u", hh == 0 ? 12U : hh, mm);
+    }
+}
+
 uint64_t ClockService::epoch_ms() const {
     if (!has_epoch_) {
         return 0;

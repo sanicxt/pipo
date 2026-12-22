@@ -4,7 +4,7 @@ export const BLE_CONFIG = {
     COMMAND_CHAR_UUID: 'beb5483e-36e1-4688-b7f5-ea07361b26a8',
     STATUS_CHAR_UUID: '1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e',
     GESTURE_CHAR_UUID: 'd1e5f0a1-2b3c-4d5e-6f7a-8b9c0d1e2f3a',
-    DEVICE_NAME: 'Testkit',
+    DEVICE_NAME: 'Pipo',
     // OTA firmware update service
     OTA_SERVICE_UUID:  'd6f1d96d-594c-4c53-b1c6-244a1dfde6d8',
     OTA_CONTROL_UUID:  '7ad671aa-21c0-46a4-b722-270e3ae3d830',

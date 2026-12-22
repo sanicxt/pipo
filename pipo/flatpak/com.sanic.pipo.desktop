@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Pipo
-Comment=Companion controller for the Pipo ESP32-C3 desk companion
-Exec=com.sanic.pipo
-Icon=com.sanic.pipo
-Terminal=false
-Categories=Utility;Settings;HardwareSettings;
-StartupWMClass=pipo

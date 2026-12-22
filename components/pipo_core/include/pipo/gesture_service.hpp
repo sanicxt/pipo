@@ -1,10 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 
 #include "pipo/display_backend.hpp"
+#include "pipo/gesture_classifier.hpp"
 #include "pipo/mpu6050_ahrs_ng.hpp"
 
 namespace pipo {
@@ -58,7 +61,8 @@ class GestureService {
     float pickup_tilt_deg() const { return pickup_tilt_deg_; }
     void set_inverted(bool inv) { inverted_ = inv; }
     bool inverted() const { return inverted_; }
-    void set_touch_min_taps(uint8_t v) { touch_min_taps_ = v == 0 ? 1 : v; }
+    void set_menu_hold_ms(uint32_t v) { menu_hold_ms_ = v; }
+    void set_touch_min_taps(uint8_t v) { touch_min_taps_ = std::clamp<uint8_t>(v, 1, 5); }
     uint8_t touch_min_taps() const { return touch_min_taps_; }
     // ------------------------
 
@@ -77,7 +81,18 @@ class GestureService {
     std::string calibration_status_json() const;
     // ---------------------------
 
+    /// Name of the gesture recognised by the last poll() ("pat", "spin"…),
+    /// cleared by reading it. Sent to the app as the gesture notification.
+    std::string take_event() { return std::move(event_); }
+    // Debug: one "gdbg:" line per gesture window (what it measured and how
+    // every gesture scored), sent over BLE so tuning works off the cable.
+    void set_debug(bool on) { debug_ = on; }
+    bool debug() const { return debug_; }
+    std::string take_debug() { return std::move(debug_line_); }
+
     void set_action(int index, const std::string& action);
+    /// Actions of every gesture, comma separated in index order (NVS "ga").
+    std::string actions_csv() const;
     std::string action(int index) const;
     std::string list_json() const;
     std::string settings_json() const;
@@ -86,36 +101,22 @@ class GestureService {
     float roll() const { return mpu_.data().roll; }
     bool mpu_available() const { return mpu_available_; }
     const char* imu_name() const { return mpu_available_ ? mpu_.chip_name() : "none"; }
-bool mpu_whoami_ok() const { return mpu_.whoami_read_ok(); }
+    bool mpu_whoami_ok() const { return mpu_.whoami_read_ok(); }
 
   private:
     bool init_mpu(int i2c_sda_pin, int i2c_scl_pin, DisplayBackend* display,
                   std::function<uint8_t(int)>& touch_probe);
     bool read_mpu_sample();
+    bool read_imu_batch();
+    static ImuSample to_sample(const ImuFrame& f);
+    void log_decision(const GestureDecision& d);
     void draw_calibration(DisplayBackend* display, int percent, bool done);
 
-    float az_lp_ = 1.0f;
-    float ax_lp_ = 0.0f;
-    float ay_lp_ = 0.0f;
-    uint32_t touch_start_ms_ = 0;
-    bool was_touching_ = false;
-    bool was_tilted_ = false;
-    uint8_t touch_min_taps_ = 2;
-    uint8_t tap_count_ = 0;
+    GestureClassifier classifier_{};
+    GestureThresholds thresholds() const;
+    void reset_classifier();
 
-    struct GestureFeatures {
-        float max_gyro = 0.0f;
-        float max_az_delta = 0.0f;
-        float max_axy_delta = 0.0f;
-        int touch_samples = 0;
-        int total_samples = 0;
-        bool tilt_triggered = false;
-        uint8_t tap_count = 0;
-        void reset() { *this = GestureFeatures(); }
-    };
-
-    GestureFeatures window_stats_{};
-    enum class State { kReady, kSampling, kActive, kCooldown };
+    enum class State { kReady, kActive, kCooldown };
     State state_ = State::kReady;
     uint32_t state_start_ms_ = 0;
 
@@ -127,8 +128,12 @@ bool mpu_whoami_ok() const { return mpu_.whoami_read_ok(); }
         int gesture_index = -1;
         float peak_value = 0.0f;
         float new_threshold = 0.0f;
+        float old_threshold = 0.0f;
         int sample_count = 0;
         uint8_t tap_count = 0;
+        bool was_touch = false;
+        uint32_t press_ms = 0;
+        float start_tilt = 0.0f;
 
         static constexpr uint32_t kWaitMs = 500;
         static constexpr uint32_t kCaptureMs = 3000;
@@ -143,19 +148,20 @@ bool mpu_whoami_ok() const { return mpu_.whoami_read_ok(); }
             gesture_index = -1;
             peak_value = 0.0f;
             new_threshold = 0.0f;
+            old_threshold = 0.0f;
             sample_count = 0;
             tap_count = 0;
+            was_touch = false;
+            press_ms = 0;
+            start_tilt = 0.0f;
         }
     };
     CalibrationState calib_{};
-
-    std::string classify();
 
     bool dummy_enabled_ = true;
     bool matching_enabled_ = true;
     bool suspended_ = false;
     bool inverted_ = false;
-    uint32_t last_emit_ms_ = 0;
     uint32_t reaction_time_ms_ = 1500;
     uint32_t confidence_percent_ = 70;
     uint32_t cooldown_ms_ = 1500;
@@ -165,10 +171,17 @@ bool mpu_whoami_ok() const { return mpu_.whoami_read_ok(); }
     float swipe_threshold_ = 0.45f;
     float touch_ratio_threshold_ = 0.05f;
     float pickup_tilt_deg_ = 30.0f;
+    uint8_t touch_min_taps_ = 1;
+    uint32_t menu_hold_ms_ = 3000;
 
-    static constexpr int kLabelCount = 4;
-    const char* labels_[kLabelCount] = {"pat", "shake", "swipe", "pickup"};
-    std::string actions_[kLabelCount] = {"happy", "angry", "curious", "neutral"};
+    static constexpr int kLabelCount = kGestureCount;
+    const char* labels_[kLabelCount] = {"pat",  "shake", "swipe", "pickup", "double", "knock",
+                                        "spin", "flip",  "toss",  "rock",   "hug"};
+    std::string actions_[kLabelCount] = {"happy",    "angry",  "curious", "neutral", "joy",  "surprised",
+                                         "confused", "scared", "glee",    "serene",  "love"};
+    std::string event_;
+    bool debug_ = false;
+    std::string debug_line_;
 
     bool mpu_available_ = false;
     bool mpu_calibrated_ = false;
@@ -176,15 +189,6 @@ bool mpu_whoami_ok() const { return mpu_.whoami_read_ok(); }
     uint8_t mpu_fail_count_ = 0;
     int i2c_sda_pin_ = 10;
     int i2c_scl_pin_ = 7;
-    float gyro_off_x_ = 0.0f;
-    float gyro_off_y_ = 0.0f;
-    float gyro_off_z_ = 0.0f;
-    float gx_dps_ = 0.0f;
-    float gy_dps_ = 0.0f;
-    float gz_dps_ = 0.0f;
-    float ax_g_ = 0.0f;
-    float ay_g_ = 0.0f;
-    float az_g_ = 0.0f;
     uint32_t last_mpu_read_ms_ = 0;
     Mpu6050AhrsNg mpu_{};
 };

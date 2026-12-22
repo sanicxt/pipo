@@ -70,7 +70,8 @@ This is the active command surface for the ESP-IDF firmware in this repository.
 
 ## Settings Sync (`s:` / `set:`)
 
-- `s:` returns full sync JSON
+- `s:` returns full sync JSON (`{"type":"sync","fw":"<firmware version>","face":"<expression>","settings":{...},...}`)
+- `face=<expression>` is pushed on the status characteristic whenever the expression changes, including changes Pipo makes itself (shuffle, gesture reactions), so the app can follow. `"face"` in the sync JSON is the same name.
 - `s:key=value,...` applies and persists settings
 
 Common keys:
@@ -93,9 +94,60 @@ fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device
 - `gc`
 - `gi`
 - `gs:` gesture settings payload
-- `grt=<ms>`
-- `gcf=<percent>`
-- `gcd=<ms>`
+- `grt=<ms>` how long a reaction is shown
+- `gcf=<percent>` match confidence: how clearly the best gesture must beat the runner-up (0 accepts any match)
+- `gcd=<ms>` cooldown after a reaction
+- `gst=<dps>` shake, `gpt=<g>` pat, `gvt=<g>` swipe, `gtt=<0-1>` touch share, `gtd=<deg>` pickup tilt thresholds
+- `ginv=1|0` inverted mount
+- `gcal:pat|shake|swipe|pickup`, `gcal:status`, `gcal:stop` guided calibration. Without an IMU only pat
+  calibrates; it sets the taps per pat (NVS `gtn`, 1-3).
+
+How gestures are classified (`gesture_classifier.cpp`, host test in `tools/gesture_sim/test.sh`):
+the IMU samples at 200 Hz into its FIFO (~94 Hz low-pass) and every sample is classified, so
+10-20 ms jolts like a knock are caught even though the main loop runs at 30 Hz. A window opens on the first jolt, rotation, tilt or touch and closes once Pipo has been still for
+150 ms (250 ms to 1.2 s, and always 250 ms before a held touch would open the menu). Each gesture
+is then scored against its threshold. Indices are fixed (`ga=<index>:<action>`); new gestures are appended.
+
+| # | Name | Detected as | Needs |
+|---|---|---|---|
+| 0 | `pat` | a vertical jolt while touched, or a tap (press under 600 ms) with the body still | touch |
+| 1 | `shake` | rotation or sideways jolts that change direction several times | IMU |
+| 2 | `swipe` | a sideways jolt while touched | both |
+| 3 | `pickup` | tilting away from the resting pose, or a sustained upward push (setting down does not count) | IMU |
+| 4 | `double` | more taps than a pat needs | touch |
+| 5 | `knock` | one short jolt with nobody touching (on Pipo or the desk) | IMU |
+| 6 | `spin` | retired: never reported, index reserved | — |
+| 7 | `flip` | turned upside down | IMU |
+| 8 | `toss` | retired (fired on ordinary handling); a toss now reads as a pickup | — |
+| 9 | `rock` | retired: never reported, index reserved | — |
+| 10 | `hug` | a pickup while the head is held (replaces pickup then) | both |
+
+Each recognised gesture is sent as its name on the gesture characteristic. The `gesture.map` in
+the sync JSON lists all of them in index order; an `ga` value saved by older firmware (4 entries)
+keeps the defaults for the rest. Retired gestures stay in the map (so indices do not shift) and
+the app hides them.
+
+`gdbg:on` / `gdbg:off` (`gdbg` toggles) streams one status line per gesture window for tuning on
+real hardware, RAM only and off at boot:
+`gdbg:<winner> c<conf%> w<window ms> g<peak dps> z<g> xy<g> t<tilt°> y<yaw°> tp<touch %>[T] st<strong ms> r<rev>/<soft> k<taps> | <name><score> …`.
+The app shows it under Moves → Tuning in developer builds only (`PIPO_DEV=1`, which
+`bun run android` sets); debug APKs also log it to `adb logcat -s PipoGest`.
+
+## Notifications
+
+Sent by the phone (the Android app forwards them); shown over the face until they time out
+(`nd`, default 5 s) or the head is tapped.
+
+- `notify:msg:<icon>|<text>`: `<text>` as `Sender: message` puts the sender on its own line.
+  Long text scrolls a line at a time.
+- `notify:call:<icon>|<caller>`: rings until `notify:call:end` (a short goodbye, then the face),
+  a tap, or 60 s.
+- `notify:cal:<icon>|<title>|<when>`: an upcoming event (`icon|when|` from older apps still works).
+
+`<icon>` picks the 16x16 app icon and header name (`whatsapp`, `discord`, `telegram`, `email`,
+`phone`, `calendar`, …; unknown names get a bell). Text is UTF-8: accented Latin letters show,
+curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the screens on the host with
+`build/face_sim/ui_sim notify out.bin`.
 
 ## BLE Commands
 
@@ -135,6 +187,7 @@ fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device
 ## System
 
 - `restart` / `reboot`
+- `ver` / `version` — firmware version: `ver=0.1.3`. Release builds carry the release version (CI writes it to `version.txt`); local builds report `git describe`, e.g. `ver=v0.1.2-3-gabc1234-dirty`. The sync JSON has it as `"fw"`.
 - `help` / `?`
 - `music` — plays Beethoven's "Ode to Joy" on the buzzer
 - `hw:status` — returns `{"type":"hw","display":N,"gyro":N,"buzzer":N,"touch":N,"power":N,"battery":N,"props":{...}}`.

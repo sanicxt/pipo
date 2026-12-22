@@ -88,4 +88,24 @@ struct ClockView {
 };
 void draw_clock(DisplayBackend& d, const ClockView& v);
 
+enum class NoticeKind : uint8_t {
+    kMessage,     // header + card with sender and wrapped text
+    kEvent,       // same card, event title and when
+    kCall,        // Pipo buzzing along with the ring
+    kCallEnded,   // a happy goodbye before the screen closes
+};
+
+struct NoticeView {
+    NoticeKind kind = NoticeKind::kMessage;
+    const uint8_t* icon = nullptr;  // 16x16 XBM, app icon
+    const char* label = "";         // header: app name or what is happening
+    const char* sender = "";        // bold first line (sender, event, caller)
+    const char* text = "";          // body, already in the font's charset
+    const char* clock = "";         // "14:37", or "" without a synced time
+    uint32_t elapsed_ms = 0;
+    uint32_t duration_ms = 0;       // 0: until dismissed (no countdown)
+};
+// Draws on top of a cleared buffer; the caller sends it.
+void draw_notice(DisplayBackend& d, const NoticeView& v);
+
 }  // namespace pipo::ui

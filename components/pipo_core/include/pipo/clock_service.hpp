@@ -13,6 +13,9 @@ class ClockService {
     void restore(bool enabled, bool use24, int16_t tz_offset, uint64_t epoch_ms, uint32_t manual_sec);
     void set_enabled(bool enabled);
     bool enabled() const { return enabled_; }
+    bool has_time() const { return has_time_; }
+    // "14:37" (or "2:37" in 12-hour mode); "" before the time is set.
+    void format_time(char* out, size_t out_size) const;
     void set_use_24_hour(bool enabled);
     bool use_24_hour() const { return use_24_hour_; }
     void set_time_of_day(uint8_t hours, uint8_t minutes, uint8_t seconds);

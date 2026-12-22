@@ -41,6 +41,23 @@ void release_held_pin(int pin) {
   gpio_hold_dis(gpio);
 }
 
+// The board to claim when none is stored. Firmware from before board
+// profiles (the original Leor) kept its pins in NVS instead, so settings
+// without a "board" key mean this chip is migrating from it. That firmware
+// drove the power rail on GPIO1 unless "pwr_pin" said otherwise, which is
+// the leor-legacy wiring; a pipo-v1 needed pwr_pin=0 stored to work at all.
+// Only release builds guess; a build for a chosen board keeps its choice.
+BoardId first_boot_board(const Preferences &prefs) {
+  if (kFirstBootBoard != BoardId::kPipoV1 || !prefs.hasAnyKey()) {
+    return kFirstBootBoard;
+  }
+  if (prefs.getUInt("pwr_pin", 1) == 1) {
+    ESP_LOGW(kTag, "settings from the original Leor firmware found: migrating to leor-legacy");
+    return BoardId::kLeorLegacy;
+  }
+  return kFirstBootBoard;
+}
+
 } // namespace
 
 void Application::open_ble_window(uint32_t now_ms, bool start_advertising) {
@@ -272,9 +289,11 @@ esp_err_t Application::start() {
   // updates; see boards.hpp. Decided before any pin is touched.
   uint32_t board_id = preferences_.getUInt("board", 0);
   if (board_id == 0 || kForceFirstBootBoard) {
-    board_id = static_cast<uint32_t>(kFirstBootBoard);
+    board_id = static_cast<uint32_t>(
+        kForceFirstBootBoard ? kFirstBootBoard : first_boot_board(preferences_));
     preferences_.putUInt("board", board_id);
-    ESP_LOGW(kTag, "board claimed: %s (id %u)", find_board(kFirstBootBoard)->name,
+    ESP_LOGW(kTag, "board claimed: %s (id %u)",
+             find_board(static_cast<BoardId>(board_id))->name,
              static_cast<unsigned>(board_id));
   }
   if (const BoardProfile* board = find_board(static_cast<BoardId>(board_id))) {
@@ -469,13 +488,14 @@ esp_err_t Application::start() {
                     preferences_.getUInt("grt", 1500),
                     preferences_.getUInt("gcf", 70),
                     preferences_.getUInt("gcd", 1500),
-                    preferences_.getString("ga", "happy,angry,curious,neutral"));
+                    preferences_.getString("ga", ""));
   gesture_.set_inverted(preferences_.getBool("ginv", false));
   gesture_.set_shake_threshold(preferences_.getFloat("gst", 200.0f));
   gesture_.set_pat_threshold(preferences_.getFloat("gpt", 0.32f));
   gesture_.set_swipe_threshold(preferences_.getFloat("gvt", 0.45f));
   gesture_.set_touch_threshold(preferences_.getFloat("gtt", 0.05f));
   gesture_.set_pickup_tilt_deg(preferences_.getFloat("gtd", 30.0f));
+  gesture_.set_touch_min_taps(static_cast<uint8_t>(preferences_.getUInt("gtn", 1)));
 
   if (want_touch_detect && touch_probe.detected_pin == TouchProbe::kNotDetected) {
     const uint32_t window_deadline_ms =
@@ -785,13 +805,16 @@ void Application::tick() {
     if (notif_.expired(now_ms)) {
       notif_.dismiss();
     } else {
-      // Button dismisses msg and calendar, but NOT calls
-      if (btn != ButtonEvent::kNone && notif_.type != NotificationType::kCall) {
+      // A tap on the head dismisses any notice; for a call it only quiets
+      // Pipo, the phone keeps ringing.
+      if (btn != ButtonEvent::kNone) {
         notif_.dismiss();
       }
       if (notif_.active) {
+        char clock_text[8];
+        clock_.format_time(clock_text, sizeof(clock_text));
         display_->clear();
-        draw_notification(*display_, notif_, now_ms);
+        draw_notification(*display_, notif_, now_ms, clock_text);
         display_->send_buffer();
         return;
       }
@@ -806,7 +829,14 @@ void Application::tick() {
       int idx = gesture_.calibration_gesture_index();
       float new_thresh = gesture_.calibration_new_threshold();
       switch (idx) {
-        case 0: preferences_.putFloat("gpt", new_thresh); break;
+        case 0:
+          // Without an IMU, pat calibration sets the taps per pat instead.
+          if (gesture_.mpu_available()) {
+            preferences_.putFloat("gpt", new_thresh);
+          } else {
+            preferences_.putUInt("gtn", gesture_.touch_min_taps());
+          }
+          break;
         case 1: preferences_.putFloat("gst", new_thresh); break;
         case 2: preferences_.putFloat("gvt", new_thresh); break;
         case 3: preferences_.putFloat("gtd", new_thresh); break;
@@ -887,7 +917,12 @@ void Application::tick() {
     if (hw_.gyro == HwState::kPresent && !gesture_.mpu_available()) {
       hw_.gyro = HwState::kAbsent;
     }
+    gesture_.set_menu_hold_ms(power_.hold_ms());
     const std::string gesture_cmd = gesture_.poll(now_ms, power_.is_pressed());
+    const std::string gesture_name = gesture_.take_event();
+    if (!gesture_name.empty()) ble_.notify_gesture(gesture_name);
+    const std::string gesture_debug = gesture_.take_debug();
+    if (!gesture_debug.empty() && ble_.connected()) ble_.notify_status(gesture_debug);
     if (!gesture_cmd.empty() && !clock_.enabled() && !menu_.is_open()) {
       commands_->handle(gesture_cmd, now_ms);
     }
@@ -924,6 +959,14 @@ void Application::tick() {
   if (!clock_.enabled() && shuffle_.should_emit(now_ms, gesture_.reacting(), false, &shuffle_cmd) &&
       shuffle_cmd != nullptr) {
     commands_->handle(shuffle_cmd, now_ms, false);
+  }
+
+  // Shuffle and gesture reactions change the face without the app asking;
+  // tell it so its face view follows. App commands land here too, which is
+  // harmless: the app already shows what it sent.
+  if (commands_->face() != notified_face_) {
+    notified_face_ = commands_->face();
+    if (ble_.connected()) ble_.notify_status("face=" + notified_face_);
   }
 
   const bool is_clock_enabled = clock_.enabled();

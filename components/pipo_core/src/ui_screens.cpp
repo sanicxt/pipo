@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace pipo::ui {
 
@@ -509,5 +510,271 @@ void draw_clock(DisplayBackend& d, const ClockView& v) {
 
     d.send_buffer();
 }
+
+// ---------------------------------------------------------------------------
+// Notifications
+//
+// All coordinates stay non-negative: u8g2 takes unsigned ones, so anything
+// left of or above the panel would wrap around. Cards rise from below.
+
+namespace {
+
+constexpr int kCardY = 17;
+constexpr int kCardH = 47;
+
+// Back-out ease used by the menu: 0 -> 1 with a small overshoot.
+float back_out(uint32_t elapsed_ms, uint32_t ms) {
+    const float k = clampf(static_cast<float>(elapsed_ms) / static_cast<float>(ms), 0.0f, 1.0f);
+    return 1.0f + 2.2f * (k - 1.0f) * (k - 1.0f) * (k - 1.0f) + 1.2f * (k - 1.0f) * (k - 1.0f);
+}
+
+// Advance of one character. The fonts are monospace; the width of a single
+// glyph would leave out the spacing after it.
+int char_w(DisplayBackend& d) { return std::max(1, d.text_width("00") - d.text_width("0")); }
+
+// Copies at most `cols` characters of `src` into `out`, ending in ".." when
+// it had to cut. The fonts are monospace, so columns are exact.
+void fit(const char* src, int cols, char* out, size_t out_size) {
+    const size_t len = std::strlen(src);
+    size_t n = std::min(len, static_cast<size_t>(std::max(cols, 0)));
+    n = std::min(n, out_size - 1);
+    std::memcpy(out, src, n);
+    out[n] = '\0';
+    if (n < len && n >= 2) {
+        out[n - 1] = '.';
+        out[n - 2] = '.';
+    }
+}
+
+// A `cols` wide window onto `src` that scrolls one character at a time with
+// a pause at the start, for names too long to fit.
+void marquee(const char* src, int cols, uint32_t t, char* out, size_t out_size) {
+    const int len = static_cast<int>(std::strlen(src));
+    if (len <= cols) {
+        fit(src, cols, out, out_size);
+        return;
+    }
+    constexpr int kGap = 4;
+    constexpr uint32_t kStepMs = 220;
+    constexpr uint32_t kPauseMs = 1200;
+    const int period = len + kGap;
+    const uint32_t cycle = kPauseMs + static_cast<uint32_t>(period) * kStepMs;
+    const uint32_t c = t % cycle;
+    const int start = c < kPauseMs ? 0 : static_cast<int>((c - kPauseMs) / kStepMs);
+    int n = 0;
+    for (; n < cols && static_cast<size_t>(n) < out_size - 1; ++n) {
+        const int i = (start + n) % period;
+        out[n] = i < len ? src[i] : ' ';
+    }
+    out[n] = '\0';
+}
+
+// Word wrap into lines of at most `cols` characters; returns the count.
+int wrap(const char* text, int cols, uint8_t* starts, uint8_t* lens, int max_lines) {
+    int n = 0;
+    int i = 0;
+    const int len = static_cast<int>(std::min<size_t>(std::strlen(text), 255));
+    while (i < len && n < max_lines) {
+        while (i < len && text[i] == ' ') ++i;
+        if (i >= len) break;
+        int take = len - i;
+        if (take > cols) {
+            take = cols;
+            for (int j = cols; j > 0; --j) {
+                if (text[i + j] == ' ') {
+                    take = j;
+                    break;
+                }
+            }
+        }
+        starts[n] = static_cast<uint8_t>(i);
+        lens[n] = static_cast<uint8_t>(take);
+        ++n;
+        i += take;
+    }
+    return n;
+}
+
+// Pipo peeking from the header's corner. `look` shifts the eyes sideways.
+void peek_eyes(DisplayBackend& d, int cx, float look, uint32_t t) {
+    const bool blink = ((t + 1700) % 3400) < 110;
+    draw_pair(d, cx + static_cast<int>(std::lround(look)), 7, 7, 9, 3, 3, EyeShape::kOpen, blink ? 0.1f : 1.0f);
+}
+
+// Icon, label and clock across the top, with room for the eyes on the right.
+void notice_header(DisplayBackend& d, const NoticeView& v, int right) {
+    d.set_color(1);
+    d.set_font_small();
+    if (v.icon != nullptr) d.draw_xbmp(0, 0, 16, 16, v.icon);
+    const int cw = char_w(d);
+    if (v.clock[0] != '\0') {
+        right -= d.text_width(v.clock);
+        d.draw_text(right, 11, v.clock);
+        right -= 6;
+    }
+    char label[24];
+    fit(v.label, (right - 20) / cw, label, sizeof(label));
+    d.draw_text(20, 11, label);
+}
+
+void draw_card_notice(DisplayBackend& d, const NoticeView& v) {
+    const uint32_t t = v.elapsed_ms;
+    const int top = kCardY + static_cast<int>(std::lround((1.0f - back_out(t, 340)) * 48.0f));
+    const int bottom = top + kCardH - 1;  // border row
+
+    d.set_font_small();
+    const int cols = (128 - 12) / char_w(d);
+    const bool has_sender = v.sender[0] != '\0';
+    const int line_h = has_sender ? 9 : 10;
+    const int first = top + (has_sender ? 24 : 12);  // first baseline
+    const int visible = has_sender ? 3 : 4;
+
+    uint8_t starts[16];
+    uint8_t lens[16];
+    const int lines = wrap(v.text, cols, starts, lens, 16);
+
+    // Long text moves up a line at a time: it rests on each line and slides
+    // briefly in between (a constant crawl is hard to read on a 1-bit panel),
+    // finishing a second before the notice times out.
+    float scroll = 0.0f;
+    if (lines > visible) {
+        const int extra = lines - visible;
+        constexpr float kHoldMs = 1600.0f;
+        const float end = v.duration_ms > 2600 ? static_cast<float>(v.duration_ms) - 1000.0f
+                                               : kHoldMs + static_cast<float>(extra) * 1300.0f;
+        const float k = clampf((static_cast<float>(t) - kHoldMs) / (end - kHoldMs), 0.0f, 1.0f) *
+                        static_cast<float>(extra);
+        const float whole = std::floor(k);
+        const float slide = clampf((k - whole - 0.75f) / 0.25f, 0.0f, 1.0f);
+        const float eased = slide * slide * (3.0f - 2.0f * slide);
+        scroll = std::min(static_cast<float>(extra), whole + eased) * static_cast<float>(line_h);
+    }
+    d.set_color(1);
+    char buf[40];
+    for (int i = 0; i < lines; ++i) {
+        const int y = first + i * line_h - static_cast<int>(std::lround(scroll));
+        if (y < first - line_h || y > bottom + 8 || y > 127) continue;
+        const int n = std::min<int>(lens[i], sizeof(buf) - 1);
+        std::memcpy(buf, v.text + starts[i], n);
+        buf[n] = '\0';
+        d.draw_text(6, y, buf);
+    }
+    // Clip the scrolled lines to the card: blank above the text and below
+    // the card, then draw the chrome over it.
+    d.set_color(0);
+    const int clip_top = first - 7;  // cap height of the small font
+    if (clip_top > 0) d.fill_box(0, 0, 128, std::min(clip_top, 64));
+    // Below the last visible line (its descenders included).
+    const int clip_bottom = std::min(bottom, first + (visible - 1) * line_h + 3);
+    if (clip_bottom < 64) d.fill_box(0, clip_bottom, 128, 64 - clip_bottom);
+
+    d.set_color(1);
+    if (top < 64) d.draw_rframe(0, top, 128, kCardH, 6);  // u8g2 clips what is below the panel
+    // The bottom edge drains right to left as the notice runs out.
+    if (v.duration_ms > 0 && bottom < 64) {
+        const float left = 1.0f - clampf(static_cast<float>(t) / static_cast<float>(v.duration_ms), 0.0f, 1.0f);
+        const int keep = static_cast<int>(std::lround(left * 116.0f));
+        d.set_color(0);
+        d.draw_hline(6 + keep, bottom, 116 - keep);
+        d.set_color(1);
+    }
+    if (has_sender && top + 14 < 64) {
+        d.set_font_medium();
+        marquee(v.sender, (128 - 12) / char_w(d), t, buf, sizeof(buf));
+        d.draw_text(6, top + 13, buf);
+        d.set_font_small();
+    }
+
+    // Reading along: a slow sweep left to right, then back to the start.
+    const float phase = static_cast<float>(t % 2600) / 2600.0f;
+    const float look = phase < 0.8f ? -2.0f + 4.0f * phase / 0.8f : 2.0f - 4.0f * (phase - 0.8f) / 0.2f;
+    notice_header(d, v, 104);
+    peek_eyes(d, 117, v.kind == NoticeKind::kEvent ? 0.0f : look, t);
+}
+
+// A ")" of the ring, `r` px from the eyes, squashed to fit between the
+// header and the name.
+void sound_arc(DisplayBackend& d, int cx, int cy, int r, int side) {
+    static const float kArc[5][2] = {{0.766f, -0.643f}, {0.940f, -0.342f}, {1.0f, 0.0f}, {0.940f, 0.342f}, {0.766f, 0.643f}};
+    int px = 0;
+    int py = 0;
+    for (int i = 0; i < 5; ++i) {
+        const int x = cx + side * static_cast<int>(std::lround(static_cast<float>(r) * kArc[i][0]));
+        const int y = cy + static_cast<int>(std::lround(static_cast<float>(r) * kArc[i][1] * 0.55f));
+        if (x < 0 || x > 127 || y < 0 || y > 63) return;
+        if (i > 0) d.draw_line(px, py, x, y);
+        px = x;
+        py = y;
+    }
+}
+
+void draw_call(DisplayBackend& d, const NoticeView& v) {
+    const uint32_t t = v.elapsed_ms;
+    const bool ended = v.kind == NoticeKind::kCallEnded;
+
+    // Ring-ring ... ring-ring: two buzzes, then a pause.
+    const uint32_t cycle = t % 2000;
+    const bool buzzing = !ended && (cycle < 380 || (cycle >= 520 && cycle < 900));
+    const int shake = buzzing ? ((t / 33) % 2 == 0 ? 2 : -2) : 0;
+
+    const int cx = 64 + shake;
+    const int cy = 33;
+    d.set_color(1);
+    if (ended) {
+        draw_pair(d, cx, cy, 18, 20, 12, 6, EyeShape::kHappy);
+    } else {
+        // Eyes pop open on arrival, then blink between rings.
+        const float open = clampf(static_cast<float>(t) / 220.0f, 0.1f, 1.0f);
+        const bool blink = !buzzing && (cycle >= 1500 && cycle < 1610);
+        draw_pair(d, cx, cy, 18, 20, 12, 6, EyeShape::kOpen, blink ? 0.1f : open);
+        if (buzzing) {
+            // Waves spread outward while it buzzes.
+            const int reach = static_cast<int>((t / 90) % 3);
+            for (int i = 0; i <= reach; ++i) {
+                sound_arc(d, 64, cy, 32 + i * 6, 1);
+                sound_arc(d, 64, cy, 32 + i * 6, -1);
+            }
+        }
+    }
+
+    char buf[40];
+    const char* name = v.sender[0] != '\0' ? v.sender : "unknown";
+    d.set_font_medium();
+    int cw = char_w(d);
+    if (static_cast<int>(std::strlen(name)) * cw > 124) {
+        d.set_font_small();
+        cw = char_w(d);
+    }
+    marquee(name, 124 / cw, t, buf, sizeof(buf));
+    d.draw_text((128 - d.text_width(buf)) / 2, 62, buf);
+
+    // Header: "calling" with dots, or the goodbye.
+    NoticeView head = v;
+    char label[24];
+    if (ended) {
+        head.label = "call ended";
+    } else {
+        const int dots = static_cast<int>((t / 350) % 4);
+        std::snprintf(label, sizeof(label), "%s%.*s", v.label, dots, "...");
+        head.label = label;
+    }
+    notice_header(d, head, 127);
+}
+
+}  // namespace
+
+void draw_notice(DisplayBackend& d, const NoticeView& v) {
+    switch (v.kind) {
+        case NoticeKind::kCall:
+        case NoticeKind::kCallEnded:
+            draw_call(d, v);
+            break;
+        case NoticeKind::kMessage:
+        case NoticeKind::kEvent:
+            draw_card_notice(d, v);
+            break;
+    }
+}
+
 
 }  // namespace pipo::ui

@@ -27,6 +27,13 @@ struct Mpu6050Data {
     float roll = 0.0f;
 };
 
+// One sample in the mount frame (z up at rest), with the orientation after it.
+struct ImuFrame {
+    float ax = 0.0f, ay = 0.0f, az = 1.0f;  // g
+    float gx = 0.0f, gy = 0.0f, gz = 0.0f;  // deg/s
+    float pitch = 0.0f, roll = 0.0f;        // deg
+};
+
 // Register-compatible InvenSense IMUs this driver handles. They share the
 // sensor data layout (0x3B..0x48) and scales, but the 6500 family moved the
 // accelerometer filter and low-power settings to new registers and uses a
@@ -44,7 +51,17 @@ class Mpu6050AhrsNg {
     ~Mpu6050AhrsNg();
 
     bool begin(int sda_pin, int scl_pin, uint32_t i2c_clock_hz = 400000, i2c_port_num_t i2c_port = I2C_NUM_0);
+    // Drains the FIFO: every sample since the last call goes through the
+    // filter and into batch(). data() holds the newest one.
     bool update();
+
+    // The sensor samples at kSampleHz into its FIFO, so short jolts (a knock
+    // is 10-20 ms) are seen even though update() runs once per 33 ms frame.
+    static constexpr int kSampleHz = 200;
+    static constexpr int kSamplePeriodMs = 1000 / kSampleHz;
+    static constexpr int kMaxBatch = 32;  // 160 ms; more than that is stale
+    int batch_size() const { return batch_size_; }
+    const ImuFrame& batch(int i) const { return batch_[i]; }
 
     const Mpu6050Data& data() const { return data_; }
     bool is_calibrated() const { return !calibrating_; }
@@ -73,6 +90,11 @@ class Mpu6050AhrsNg {
     bool is_6500_family() const { return chip_ == ImuChip::kMpu6500 || chip_ == ImuChip::kIcm20689; }
     esp_err_t read_reg(uint8_t reg, uint8_t* out);
     bool read_sensors();
+    // Returns the number of samples read into fifo_buf_, 0 when empty, -1 on
+    // an I2C error or after resetting an overflowed FIFO.
+    int read_fifo();
+    void reset_fifo();
+    void process_sample(const int16_t raw[6], float dt);
     void mahony_update(float ax, float ay, float az, float gx, float gy, float gz, float dt);
     void compute_euler();
 
@@ -107,6 +129,9 @@ class Mpu6050AhrsNg {
     float iz_ = 0.0f;
 
     Mpu6050Data data_{};
+    ImuFrame batch_[kMaxBatch] = {};
+    int batch_size_ = 0;
+    uint8_t fifo_buf_[kMaxBatch * 12] = {};
 };
 
 }  // namespace pipo
