@@ -144,7 +144,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         "\"shuffle\":{\"emin\":%u,\"emax\":%u,\"nmin\":%u,\"nmax\":%u},"
         "\"breathing\":{\"on\":%d,\"i\":\"%.2f\",\"s\":\"%.2f\"},"
         "\"ble\":{\"win\":%u},"
-        "\"battery\":{\"on\":%d,\"mv\":%d,\"pct\":%d},"
+        "\"battery\":{\"on\":%d,\"mv\":%d,\"pct\":%d,\"health\":%d,\"cycles\":%u,\"cal\":%d},"
         "\"gesture\":%s,\"hardware\":{\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,\"props\":%s},"
         "\"wifi\":{\"ssid\":\"%s\",\"status\":\"%s\"}}",
         eyes_.eye_width(), eyes_.eye_height(), eyes_.space_between(), eyes_.border_radius(), eyes_.mouth_width(),
@@ -162,6 +162,9 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         eyes_.get_breathing_enabled() ? 1 : 0, eyes_.get_breathing_intensity(), eyes_.get_breathing_speed(),
         ble_window_ms,
         battery_ != nullptr && battery_->enabled() ? 1 : 0, battery_ != nullptr ? battery_->millivolts() : 0, battery_ != nullptr ? battery_->percent() : -1,
+        battery_ != nullptr ? battery_->health_percent() : -1,
+        battery_ != nullptr ? static_cast<unsigned>(battery_->total_cycles()) : 0U,
+        battery_ != nullptr && battery_->learning_locked() ? 1 : 0,
         gestures_.settings_json().c_str(),
         static_cast<int>(hw_.display), static_cast<int>(hw_.gyro),
         static_cast<int>(hw_.buzzer), static_cast<int>(hw_.touch),

@@ -24,7 +24,7 @@ constexpr int kSamples = 32;
 constexpr int kTrimCount = 4;
 constexpr uint32_t kSampleIntervalMs = 10000;
 constexpr uint32_t kLogIntervalMs = 60000;
-constexpr uint32_t kSaveIntervalMs = 300000;  // Save every 5 min to protect flash.
+constexpr uint32_t kSaveIntervalMs = 900000;  // Save every 15 min to minimize flash wear.
 constexpr uint32_t kMinCycleSeconds = 1800;   // Ignore short bench tests (< 30 min).
 constexpr int kMinCycleDropMv = 450;
 constexpr int kChargeJumpMv = 200;
@@ -100,31 +100,49 @@ int BatteryService::remaining_minutes() const {
     return static_cast<int>((learn_.cycle_budget_s - learn_.active_s) / 60U);
 }
 
+int BatteryService::health_percent() const {
+    if (unit_ == nullptr) return -1;
+    // Standard single-cell LiPo ages to ~80% around 500 full cycles.
+    const int loss = (static_cast<int>(learn_.total_cycles) * 20) / 500;
+    return std::max(0, 100 - loss);
+}
+
 void BatteryService::commit_cycle_if_valid(int end_mv) {
     if (cycle_committed_) return;
     if (learn_.peak_mv < 3950) return;
     if ((learn_.peak_mv - end_mv) < kMinCycleDropMv) return;
     if (learn_.active_s < kMinCycleSeconds) return;
 
+    if (learn_.total_cycles < 65535) ++learn_.total_cycles;
+    cycle_committed_ = true;
+    learning_dirty_ = true;
+
+    // Stop recalibrating after kMaxLearnCycles to avoid continuous drift and extra wear.
+    if (learn_.cycles >= kMaxLearnCycles) {
+        ESP_LOGI(kTag, "battery cycle #%u recorded (calibration locked, health=%d%%)",
+                 static_cast<unsigned>(learn_.total_cycles), health_percent());
+        return;
+    }
+
     if (learn_.cycle_budget_s == 0 || learn_.cycles == 0) {
         learn_.cycle_budget_s = learn_.active_s;
         learn_.learned_max_mv = learn_.peak_mv;
         learn_.learned_min_mv = static_cast<uint16_t>(std::max(3000, std::min(3700, end_mv)));
     } else {
-        // Blend new completed cycle smoothly with the prior estimate.
+        // Blend new completed cycle smoothly until calibration locks.
         learn_.cycle_budget_s = (learn_.cycle_budget_s + learn_.active_s) / 2U;
         learn_.learned_max_mv = static_cast<uint16_t>((learn_.learned_max_mv + learn_.peak_mv) / 2U);
         const int clamped_min = std::max(3000, std::min(3700, end_mv));
         learn_.learned_min_mv = static_cast<uint16_t>((learn_.learned_min_mv + clamped_min) / 2);
     }
-    if (learn_.cycles < 255) ++learn_.cycles;
-    cycle_committed_ = true;
-    learning_dirty_ = true;
-    ESP_LOGI(kTag, "learned battery cycle #%u: budget=%lum min=%dmV max=%dmV",
+    ++learn_.cycles;
+    ESP_LOGI(kTag, "learned battery cycle %u/%u: budget=%lum min=%dmV max=%dmV%s",
              static_cast<unsigned>(learn_.cycles),
+             static_cast<unsigned>(kMaxLearnCycles),
              static_cast<unsigned long>(learn_.cycle_budget_s / 60U),
              static_cast<int>(learn_.learned_min_mv),
-             static_cast<int>(learn_.learned_max_mv));
+             static_cast<int>(learn_.learned_max_mv),
+             learn_.cycles >= kMaxLearnCycles ? " [locked]" : "");
 }
 
 int BatteryService::estimate_percent(int mv) const {

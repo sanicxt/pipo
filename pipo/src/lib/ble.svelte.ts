@@ -195,7 +195,7 @@ export const bleState = $state({
     battery: -1,
     props: null as HardwareProps | null,
   },
-  battery: { on: false, mv: 0, pct: -1 },
+  battery: { on: false, mv: 0, pct: -1, health: -1, cycles: 0, cal: 0 },
   wifi: { ssid: '', status: '', pass: '' },
   wifiAps: [] as { ssid: string; rssi: number; auth: number }[],
   calPhase: 'idle' as 'idle' | 'wait' | 'capturing' | 'complete' | 'timeout',
@@ -655,6 +655,9 @@ function handleStatusBytes(bytes: Uint8Array) {
             if ('on' in data.battery) bleState.battery.on = data.battery.on === 1;
             if ('mv' in data.battery) bleState.battery.mv = data.battery.mv;
             if ('pct' in data.battery) bleState.battery.pct = data.battery.pct;
+            if ('health' in data.battery) bleState.battery.health = data.battery.health;
+            if ('cycles' in data.battery) bleState.battery.cycles = data.battery.cycles;
+            if ('cal' in data.battery) bleState.battery.cal = data.battery.cal;
           }
           if (data.hardware) {
             if ('display' in data.hardware) bleState.hardware.display = data.hardware.display;
@@ -888,7 +891,7 @@ function cleanup() {
     battery: -1,
     props: null,
   };
-  bleState.battery = { on: false, mv: 0, pct: -1 };
+  bleState.battery = { on: false, mv: 0, pct: -1, health: -1, cycles: 0, cal: 0 };
   if (wasConnected) {
     logActivity('Disconnected', 'device');
   }
