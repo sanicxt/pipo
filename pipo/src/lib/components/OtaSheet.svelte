@@ -107,7 +107,7 @@
     disabled={!bleState.connected || bleState.otaRunning}
     class="pipo-pressable w-full rounded-[20px] border border-dashed border-sky/60 bg-sky-soft p-6 flex flex-col items-center justify-center gap-2 text-center disabled:opacity-45"
   >
-    <FileCode class="w-7 h-7 text-ink" strokeWidth={1.5} aria-hidden="true" />
+    <FileCode class="w-7 h-7 text-ink" strokeWidth={2.2} aria-hidden="true" />
     <span class="type-body font-medium text-ink">
       {selectedName || 'Choose firmware (.bin)'}
     </span>
@@ -133,9 +133,9 @@
       <div class="flex items-center justify-between gap-3 type-small">
         <span class="flex items-center gap-2 text-ink">
           {#if done}
-            <CheckCircle2 class="w-4 h-4 text-mint-strong shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <CheckCircle2 class="w-4 h-4 text-mint-strong shrink-0" strokeWidth={2.2} aria-hidden="true" />
           {:else if failed}
-            <AlertCircle class="w-4 h-4 text-err shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <AlertCircle class="w-4 h-4 text-err shrink-0" strokeWidth={2.2} aria-hidden="true" />
           {/if}
           <span>{statusMsg}</span>
         </span>

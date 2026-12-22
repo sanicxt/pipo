@@ -32,10 +32,10 @@
 
   const iconWellMap: Record<Accent, string> = {
     neutral: 'bg-subtle text-ink',
-    butter: 'bg-butter-soft text-ink',
-    blossom: 'bg-blossom-soft text-ink',
-    mint: 'bg-mint-soft text-ink',
-    sky: 'bg-sky-soft text-ink',
+    butter: 'bg-butter text-[#2B171B]',
+    blossom: 'bg-blossom text-[#2B171B]',
+    mint: 'bg-mint text-[#2B171B]',
+    sky: 'bg-sky text-[#2B171B]',
   };
 </script>
 
@@ -44,19 +44,19 @@
     type="button"
     {disabled}
     {onclick}
-    class="pipo-pressable w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-subtle/45 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+    class="pipo-pressable w-full min-h-[64px] px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-subtle/45 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
   >
     <div class="flex items-center gap-3 min-w-0">
       {#if leading}
         <span
-          class="h-9 w-9 shrink-0 rounded-[12px] flex items-center justify-center {iconWellMap[accent]}"
+          class="h-10 w-10 shrink-0 rounded-full flex items-center justify-center {iconWellMap[accent]}"
           aria-hidden="true"
         >
           {@render leading()}
         </span>
       {/if}
       <div class="min-w-0">
-        <div class="type-body font-medium text-ink truncate">{title}</div>
+        <div class="type-body font-bold text-ink truncate">{title}</div>
         {#if description}
           <div class="type-small text-ink-muted line-clamp-2">{description}</div>
         {/if}
@@ -72,11 +72,11 @@
           {value}
         </span>
       {/if}
-      <ChevronRight class="w-4 h-4 text-ink-muted/80" strokeWidth={1.75} aria-hidden="true" />
+      <ChevronRight class="w-4 h-4 text-ink-muted/80" strokeWidth={2.2} aria-hidden="true" />
     </div>
   </button>
 {:else if onclick && trailing}
-  <div class="w-full min-h-[58px] px-4 py-2.5 flex items-center justify-between gap-2">
+  <div class="w-full min-h-[64px] px-5 py-2.5 flex items-center justify-between gap-2">
     <button
       type="button"
       {disabled}
@@ -85,37 +85,37 @@
     >
       {#if leading}
         <span
-          class="h-9 w-9 shrink-0 rounded-[12px] flex items-center justify-center {iconWellMap[accent]}"
+          class="h-10 w-10 shrink-0 rounded-full flex items-center justify-center {iconWellMap[accent]}"
           aria-hidden="true"
         >
           {@render leading()}
         </span>
       {/if}
       <div class="min-w-0 flex-1">
-        <div class="type-body font-medium text-ink truncate">{title}</div>
+        <div class="type-body font-bold text-ink truncate">{title}</div>
         {#if description}
           <div class="type-small text-ink-muted truncate">{description}</div>
         {/if}
       </div>
-      <ChevronRight class="w-4 h-4 text-ink-muted/70 shrink-0 mr-1" strokeWidth={1.75} aria-hidden="true" />
+      <ChevronRight class="w-4 h-4 text-ink-muted/60 shrink-0" strokeWidth={2.2} aria-hidden="true" />
     </button>
-    <div class="shrink-0 pl-2 border-l border-edge/70">
+    <div class="shrink-0 pl-1">
       {@render trailing()}
     </div>
   </div>
 {:else}
-  <div class="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3">
+  <div class="w-full min-h-[64px] px-5 py-3 flex items-center justify-between gap-3">
     <div class="flex items-center gap-3 min-w-0">
       {#if leading}
         <span
-          class="h-9 w-9 shrink-0 rounded-[12px] flex items-center justify-center {iconWellMap[accent]}"
+          class="h-10 w-10 shrink-0 rounded-full flex items-center justify-center {iconWellMap[accent]}"
           aria-hidden="true"
         >
           {@render leading()}
         </span>
       {/if}
       <div class="min-w-0">
-        <div class="type-body font-medium text-ink">{title}</div>
+        <div class="type-body font-bold text-ink">{title}</div>
         {#if description}
           <div class="type-small text-ink-muted">{description}</div>
         {/if}

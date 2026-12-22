@@ -26,21 +26,21 @@
   }: Props = $props();
 
   const fillMap: Record<Tone, string> = {
-    butter: 'bg-butter text-[#141210] border-transparent font-semibold',
-    blossom: 'bg-blossom text-[#141210] border-transparent font-semibold',
-    mint: 'bg-mint text-[#141210] border-transparent font-semibold',
-    sky: 'bg-sky text-[#141210] border-transparent font-semibold',
-    neutral: 'bg-subtle text-ink border-edge font-medium',
+    butter: 'bg-butter text-[#2B171B] border-transparent font-bold',
+    blossom: 'bg-blossom text-[#2B171B] border-transparent font-bold',
+    mint: 'bg-mint text-[#2B171B] border-transparent font-bold',
+    sky: 'bg-sky text-[#2B171B] border-transparent font-bold',
+    neutral: 'bg-subtle text-ink border-transparent font-bold',
   };
 
   let sizeClass = $derived(
-    size === 'sm' ? 'h-7 px-2.5 text-[12px]' : 'h-8 px-3.5 text-[13px]',
+    size === 'sm' ? 'h-8 px-3 text-[13px]' : 'h-9 px-4 text-[14px]',
   );
 
   let styleClass = $derived(
     active || !onclick
       ? fillMap[tone]
-      : 'bg-card text-ink border-edge font-medium hover:border-ink/35',
+      : 'bg-card text-ink border-transparent font-semibold shadow-(--pipo-shadow) hover:bg-subtle',
   );
 </script>
 

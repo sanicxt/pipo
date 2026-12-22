@@ -1,9 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { base } from '$app/paths';
-  import Plus from 'lucide-svelte/icons/plus';
+  import ChevronRight from 'lucide-svelte/icons/chevron-right';
+  import Unplug from 'lucide-svelte/icons/unplug';
+  import BatteryFull from 'lucide-svelte/icons/battery-full';
+  import BatteryMedium from 'lucide-svelte/icons/battery-medium';
+  import BatteryLow from 'lucide-svelte/icons/battery-low';
+  import PlugZap from 'lucide-svelte/icons/plug-zap';
   import OledMirror from '$lib/components/OledMirror.svelte';
-  import Blob from '$lib/components/Blob.svelte';
+  import PipoBot from '$lib/components/PipoBot.svelte';
+  import { rise, stagger } from '$lib/motion';
   import Card from '$lib/components/ui/Card.svelte';
   import Chip from '$lib/components/ui/Chip.svelte';
   import PillButton from '$lib/components/ui/PillButton.svelte';
@@ -41,6 +47,9 @@
   let systemDark = $state(false);
   let isDesktop = $state(false);
   let mainScrollEl = $state<HTMLElement | undefined>();
+  let heroEl = $state<HTMLElement | undefined>();
+  let heroInView = $state(true);
+  let hour = $state(new Date().getHours());
   const btUnsupported = isBluetoothUnsupported();
   const btIssue = btUnsupported ? getBluetoothSupportIssue() : null;
 
@@ -49,31 +58,46 @@
   let wakingMoment = $state(false);
 
   let isDark = $derived(themePref === 'dark' || (themePref === 'system' && systemDark));
-  let isCompactStrip = $derived(
-    !isDesktop && (activeTab === 'clock' || activeTab === 'device'),
+
+  const tabTitles: Record<TabId, string> = { face: 'Face', moves: 'Moves', clock: 'Clock', device: 'Device' };
+
+  let greeting = $derived(
+    hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening',
   );
 
-  const tabBlobColor: Record<TabId, string> = {
-    face: 'var(--color-butter)',
-    moves: 'var(--color-blossom)',
-    clock: 'var(--color-mint)',
-    device: 'var(--color-sky)',
-  };
+  // Phones have no top tabs, so the header names the tab; the Face tab greets.
+  let headerTitle = $derived(activeTab === 'face' || isDesktop ? greeting : tabTitles[activeTab]);
+
+  let deviceName = $derived(bleState.connectedDevice?.name || bleState.bleDeviceName || 'Pipo');
 
   let heroLine = $derived.by(() => {
     if (bleState.otaRunning) return 'Updating Pipo…';
-    if (!bleState.connected) return "Let's find Pipo.";
-    if (bleState.clockEnabled) return 'Pipo is dreaming.';
-    return 'Pipo is awake.';
+    if (bleState.clockEnabled) return 'Pipo is dreaming';
+    return 'Pipo is feeling';
   });
 
+  let mascotExpression = $derived(
+    bleState.connected ? (bleState.clockEnabled ? 'sleepy' : bleState.currentExpression) : 'sleepy',
+  );
+
+  // Battery badge: only for boards that run from a cell and have a reading.
+  let batteryPct = $derived(
+    bleState.connected && bleState.battery.on && bleState.battery.pct >= 0 ? bleState.battery.pct : null,
+  );
+  let BatteryIcon = $derived(
+    batteryPct === null || batteryPct >= 70 ? BatteryFull : batteryPct >= 25 ? BatteryMedium : BatteryLow,
+  );
+  let usbPowered = $derived(bleState.connected && bleState.hardware.props?.battery === 0);
+
   function cap(s: string): string {
-    return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+    if (!s) return s;
+    if (s.toLowerCase() === 'xd') return 'XD';
+    return s.charAt(0).toUpperCase() + s.slice(1);
   }
 
   let stripSummary = $derived(
     bleState.connected
-      ? `${bleState.connectedDevice?.name || 'Pipo'} · Connected · ${cap(bleState.currentExpression)}`
+      ? `${deviceName} · ${cap(bleState.currentExpression)}`
       : 'Pipo · Disconnected',
   );
 
@@ -102,6 +126,22 @@
     }
   });
 
+  // On phones the Face hero scrolls away; pin a compact live mirror once it has.
+  $effect(() => {
+    if (!heroEl || !mainScrollEl) {
+      heroInView = true;
+      return;
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        heroInView = entry.isIntersecting;
+      },
+      { root: mainScrollEl, threshold: 0.15 },
+    );
+    io.observe(heroEl);
+    return () => io.disconnect();
+  });
+
   async function handleThemeChange(pref: ThemePreference) {
     themePref = pref;
     await setStoredValue(THEME_KEY, pref);
@@ -114,6 +154,15 @@
 
   function handleTabChange() {
     mainScrollEl?.scrollTo({ top: 0 });
+  }
+
+  function goToFace() {
+    if (activeTab === 'face') {
+      mainScrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      activeTab = 'face';
+      handleTabChange();
+    }
   }
 
   async function tapQuickExpression(expr: string) {
@@ -140,6 +189,10 @@
     };
     desktopMq.addEventListener('change', onDesktopChange);
 
+    const hourTimer = setInterval(() => {
+      hour = new Date().getHours();
+    }, 60_000);
+
     void (async () => {
       const saved = await getStoredValue<ThemePreference>(THEME_KEY, 'system');
       if (saved === 'light' || saved === 'dark' || saved === 'system') {
@@ -152,6 +205,7 @@
     return () => {
       mq.removeEventListener('change', onMqChange);
       desktopMq.removeEventListener('change', onDesktopChange);
+      clearInterval(hourTimer);
     };
   });
 </script>
@@ -177,16 +231,156 @@
   }}
 />
 
+{#snippet liveMirror(size: 'full' | 'strip', bot: boolean)}
+  <OledMirror
+    eyes={{
+      w: bleState.settings.ew,
+      h: bleState.settings.eh,
+      spacing: bleState.settings.es,
+      radius: bleState.settings.er,
+    }}
+    mouthWidth={bleState.settings.mw}
+    mouth={bleState.currentMouth}
+    look={bleState.currentLook}
+    expression={bleState.currentExpression}
+    breathing={{
+      enabled: bleState.breathingEnabled,
+      intensity: bleState.breathingIntensity,
+      speed: bleState.breathingSpeed,
+    }}
+    depth={bleState.settings.dp}
+    edgeMode={bleState.settings.ee}
+    transitionStyle={bleState.settings.tr}
+    power={bleState.connected}
+    wokeAt={bleState.wokeAt}
+    {size}
+    {bot}
+    stripLabel={stripSummary}
+    onStripClick={goToFace}
+    lastActionTrigger={bleState.lastActionTrigger}
+    lastGesture={bleState.lastGesture}
+    lastGestureTs={bleState.lastGestureTs}
+    onLook={(cmd, x, y) => {
+      bleState.currentLook = { x, y };
+      void sendCommand(cmd);
+    }}
+    onBlink={() => {
+      void sendCommand('blink');
+    }}
+    onLongPress={() => {
+      expressionPickerOpen = true;
+    }}
+  />
+{/snippet}
+
+<!-- Plum hero: Pipo itself. The robot's screen is the live, touchable face. -->
+{#snippet faceHero()}
+  <div bind:this={heroEl} class="pipo-tab-in">
+    <Card tone="plum" class="space-y-5">
+      <div
+        class="pt-2 transition-transform duration-500 {wakingMoment ? '-translate-y-1.5' : ''}"
+      >
+        {@render liveMirror('full', true)}
+      </div>
+
+      <div class="text-center">
+        <p class="type-small font-bold text-plum-ink/65">{heroLine}</p>
+        <!-- The mood name rolls in when it changes. -->
+        {#key bleState.clockEnabled ? 'sleepy' : bleState.currentExpression}
+          <p in:rise={{ y: 10, duration: 280 }} class="type-display text-plum-ink">
+            {bleState.clockEnabled ? 'Sleepy' : cap(bleState.currentExpression)}
+          </p>
+        {/key}
+        <p class="mt-1 text-[12px] leading-4 text-plum-ink/55">
+          Drag to look · double-tap to blink · hold for all faces
+        </p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <PillButton
+          variant="secondary"
+          class="text-[#2B171B]! bg-[#FFFDF9]! hover:bg-white!"
+          disabled={!bleState.connected}
+          onclick={() => void sendCommand('blink')}
+        >
+          Blink
+        </PillButton>
+        <PillButton arrow={false} onclick={() => (expressionPickerOpen = true)}>
+          All faces
+        </PillButton>
+      </div>
+    </Card>
+  </div>
+{/snippet}
+
+<!-- Recent moods as equal tiles, each showing the face Pipo will make. -->
+{#snippet moods()}
+  <section class="space-y-2.5">
+    <div class="flex items-center justify-between gap-3 min-h-6">
+      <h2 class="type-section text-ink">Moods</h2>
+      <button
+        type="button"
+        class="pipo-underline-link font-bold! text-ink!"
+        onclick={() => (expressionPickerOpen = true)}
+      >
+        <span>See all</span>
+        <ChevronRight class="w-3.5 h-3.5" strokeWidth={2.25} aria-hidden="true" />
+      </button>
+    </div>
+    <div class="grid grid-cols-3 gap-2.5">
+      {#each bleState.recentExpressions.slice(0, 6) as expr, i (expr)}
+        <button
+          in:rise={{ delay: stagger(i, 40) }}
+          type="button"
+          aria-pressed={bleState.currentExpression === expr}
+          onclick={() => tapQuickExpression(expr)}
+          class="pipo-pressable flex flex-col items-center gap-2 rounded-[20px] p-2.5 pb-2 shadow-(--pipo-shadow) transition-colors {bleState.currentExpression === expr
+            ? 'bg-plum text-plum-ink'
+            : 'bg-card text-ink hover:bg-subtle'}"
+        >
+          <PipoBot variant="screen" expression={expr} blink={false} class="w-full h-auto" />
+          <span class="text-[13px] leading-4 font-bold truncate max-w-full">{cap(expr)}</span>
+        </button>
+      {/each}
+    </div>
+  </section>
+{/snippet}
+
+{#snippet tabContent()}
+  {#key activeTab}
+    <div class="pipo-tab-in">
+      {#if activeTab === 'face'}
+        <FaceTab bind:expressionPickerOpen />
+      {:else if activeTab === 'moves'}
+        <MovesTab />
+      {:else if activeTab === 'clock'}
+        <ClockTab />
+      {:else}
+        <DeviceTab {themePref} onThemeChange={handleThemeChange} />
+      {/if}
+    </div>
+  {/key}
+{/snippet}
+
 <div class="h-dvh w-full bg-paper text-ink flex flex-col overflow-hidden">
-  <!-- Clean opaque top bar -->
-  <header
-    class="shrink-0 z-30 bg-paper border-b border-edge/70"
-    style="padding-top: env(safe-area-inset-top);"
-  >
-    <div class="mx-auto max-w-[1180px] px-4 md:px-6 h-16 flex items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <img src="{base}/logo.svg" alt="" class="h-8 w-8 shrink-0" />
-        <span class="type-title font-bold text-ink">Pipo</span>
+  <header class="shrink-0 z-30 bg-paper" style="padding-top: env(safe-area-inset-top);">
+    <div class="mx-auto max-w-[1180px] px-5 md:px-6 h-[72px] flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <img src="{base}/logo.svg" alt="" class="h-9 w-9 shrink-0" />
+        <div class="min-w-0 leading-tight">
+          <div class="type-title text-ink truncate">{headerTitle}</div>
+          <div class="type-small text-ink-muted truncate">
+            {#if bleState.otaRunning}
+              Updating {deviceName}…
+            {:else if bleState.connected}
+              {deviceName}
+            {:else if bleState.connecting}
+              Connecting…
+            {:else}
+              Pipo is not connected
+            {/if}
+          </div>
+        </div>
       </div>
 
       <div class="hidden md:flex items-center justify-center">
@@ -194,22 +388,45 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        {#if bleState.connected || bleState.otaRunning}
-          <PillButton
-            variant="secondary"
-            size="sm"
-            disabled={bleState.otaRunning}
+        {#if batteryPct !== null}
+          <span
+            class="h-10 pl-3 pr-3.5 rounded-full bg-card shadow-(--pipo-shadow) inline-flex items-center gap-1.5 text-[14px] font-bold text-ink"
+            title="Battery {batteryPct}%"
+          >
+            <BatteryIcon
+              class="w-[18px] h-[18px] {batteryPct < 25 ? 'text-err' : 'text-mint-strong'}"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+            <span class="tabular-nums">{batteryPct}%</span>
+            <span class="sr-only">battery</span>
+          </span>
+        {:else if usbPowered}
+          <span
+            class="h-10 px-3 rounded-full bg-card shadow-(--pipo-shadow) inline-flex items-center gap-1.5 text-[14px] font-bold text-ink"
+            title="Powered over USB"
+          >
+            <PlugZap class="w-[18px] h-[18px] text-mint-strong" strokeWidth={2} aria-hidden="true" />
+            <span>USB</span>
+          </span>
+        {/if}
+
+        {#if bleState.otaRunning}
+          <span class="h-10 px-4 rounded-full bg-card shadow-(--pipo-shadow) inline-flex items-center text-[14px] font-bold">
+            Updating…
+          </span>
+        {:else if bleState.connected}
+          <button
+            type="button"
             onclick={() => void handleDisconnect()}
+            aria-label="Disconnect from {deviceName}"
+            title="Disconnect"
+            class="pipo-pressable h-10 w-10 rounded-full bg-card shadow-(--pipo-shadow) inline-flex items-center justify-center text-ink hover:bg-subtle"
           >
-            {bleState.otaRunning ? 'Updating…' : 'Disconnect'}
-          </PillButton>
+            <Unplug class="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+          </button>
         {:else if activeTab !== 'face'}
-          <PillButton
-            variant="secondary"
-            size="sm"
-            disabled={bleState.connecting}
-            onclick={() => (scanOpen = true)}
-          >
+          <PillButton size="sm" arrow={false} disabled={bleState.connecting} onclick={() => (scanOpen = true)}>
             Find Pipo
           </PillButton>
         {/if}
@@ -217,344 +434,82 @@
     </div>
   </header>
 
-  <!-- Main workspace -->
   {#if !bleState.connected && activeTab === 'face'}
-    <!-- Disconnected hero Butter card -->
+    <!-- Disconnected: one plum card to find Pipo -->
     <main
       bind:this={mainScrollEl}
-      class="flex-1 min-h-0 overflow-y-auto px-4 md:px-6 flex items-center justify-center py-6"
+      class="flex-1 min-h-0 overflow-y-auto px-5 md:px-6 flex items-center justify-center pt-4 pb-32"
     >
       <div class="w-full max-w-[420px]">
-        <Card tone="butter" class="p-6 md:p-8 space-y-6">
-          <div class="flex justify-center pt-2 pb-1">
-            <Blob
-              shape={0}
-              color="#FFFFFF"
+        <Card tone="plum" class="px-6 pt-8 pb-6 space-y-6">
+          <div class="flex justify-center">
+            <PipoBot
+              variant="head"
               expression={bleState.connecting ? 'curious' : 'sleepy'}
-              size={108}
-              class="transition-transform duration-500 {wakingMoment ? 'translate-x-4 opacity-0' : ''}"
+              size={200}
+              label="Pipo, asleep"
+              class="transition-transform duration-500 {wakingMoment ? 'scale-105' : ''}"
             />
           </div>
-
-          <div class="space-y-1.5 text-left">
-            <h1 class="type-hero text-[#141210]">Let's find Pipo.</h1>
-            <p class="type-small text-[#141210]/75">
-              Tap Pipo's head to wake its Bluetooth.
-            </p>
+          <div class="space-y-1.5 text-center">
+            <h1 class="type-display text-plum-ink">Let's find Pipo.</h1>
+            <p class="type-small text-plum-ink/70">Tap Pipo's head to wake its Bluetooth.</p>
           </div>
 
           {#if btIssue}
-            <StatusBanner tone="info" surface="pastel" message={btIssue.message} />
+            <StatusBanner tone="info" message={btIssue.message} />
           {:else if bleState.adapterState === 'Off'}
-            <StatusBanner
-              tone="error"
-              surface="pastel"
-              message="Bluetooth is off. Turn it on to find Pipo."
-            />
+            <StatusBanner tone="error" message="Bluetooth is off. Turn it on to find Pipo." />
           {:else if bleState.connectError}
-            <StatusBanner tone="error" surface="pastel" message={bleState.connectError} />
+            <StatusBanner tone="error" message={bleState.connectError} />
           {/if}
 
-          <PillButton
-            fullWidth
-            surface="pastel"
-            accent="butter"
-            disabled={bleState.connecting}
-            onclick={() => (scanOpen = true)}
-          >
+          <PillButton fullWidth disabled={bleState.connecting} onclick={() => (scanOpen = true)}>
             {btUnsupported ? 'More options' : bleState.connecting ? 'Connecting…' : 'Find Pipo'}
           </PillButton>
         </Card>
       </div>
     </main>
   {:else if isDesktop}
-    <!-- Desktop 2-column studio layout: sticky live mirror + chips on left, scrollable controls on right -->
-    <div class="flex-1 min-h-0 flex md:mx-auto md:w-full md:max-w-[1180px] md:px-6 md:pt-5 md:gap-10">
-      <div class="w-[400px] shrink-0 space-y-4">
-        <div class="flex items-center gap-3">
-          <Blob
-            shape={0}
-            color={tabBlobColor[activeTab]}
-            expression={bleState.connected ? (bleState.clockEnabled ? 'sleepy' : bleState.currentExpression) : 'sleepy'}
-            size={42}
-          />
-          <div class="space-y-0.5 min-w-0">
-            <h1 class="type-hero text-ink leading-tight">{heroLine}</h1>
-            <p class="inline-flex items-center gap-2 type-small text-ink-muted">
-              {#if bleState.connected}
-                <span class="h-2 w-2 rounded-full bg-mint-strong shrink-0" aria-hidden="true"></span>
-                <span>Connected · {bleState.connectedDevice?.name || 'Pipo'}</span>
-              {:else if bleState.connecting}
-                <span class="h-2 w-2 rounded-full bg-butter ring-1 ring-edge shrink-0" aria-hidden="true"></span>
-                <span>Connecting…</span>
-              {:else}
-                <span class="h-2 w-2 rounded-full bg-track shrink-0" aria-hidden="true"></span>
-                <span>Disconnected</span>
-              {/if}
-            </p>
-          </div>
-        </div>
-
-        <div class="space-y-1.5">
-          <OledMirror
-            eyes={{
-              w: bleState.settings.ew,
-              h: bleState.settings.eh,
-              spacing: bleState.settings.es,
-              radius: bleState.settings.er,
-            }}
-            mouthWidth={bleState.settings.mw}
-            mouth={bleState.currentMouth}
-            look={bleState.currentLook}
-            expression={bleState.currentExpression}
-            breathing={{
-              enabled: bleState.breathingEnabled,
-              intensity: bleState.breathingIntensity,
-              speed: bleState.breathingSpeed,
-            }}
-            depth={bleState.settings.dp}
-            edgeMode={bleState.settings.ee}
-            transitionStyle={bleState.settings.tr}
-            power={bleState.connected}
-            wokeAt={bleState.wokeAt}
-            size="full"
-            lastActionTrigger={bleState.lastActionTrigger}
-            lastGesture={bleState.lastGesture}
-            lastGestureTs={bleState.lastGestureTs}
-            onLook={(cmd, x, y) => {
-              bleState.currentLook = { x, y };
-              void sendCommand(cmd);
-            }}
-            onBlink={() => {
-              void sendCommand('blink');
-            }}
-            onLongPress={() => {
-              expressionPickerOpen = true;
-            }}
-          />
-          {#if bleState.connected}
-            <p class="text-[12px] leading-4 text-ink-muted px-1">
-              Drag to look · Double-tap to blink · Hold for all expressions
-            </p>
-          {/if}
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          {#each bleState.recentExpressions as expr (expr)}
-            <Chip
-              tone="butter"
-              active={bleState.currentExpression === expr}
-              pressed={bleState.currentExpression === expr}
-              onclick={() => tapQuickExpression(expr)}
-            >
-              {cap(expr)}
-            </Chip>
-          {/each}
-          <Chip tone="neutral" onclick={() => (expressionPickerOpen = true)}>
-            <Plus class="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-            <span>All</span>
-          </Chip>
-        </div>
+    <!-- Desktop: live face on the left, the tab on the right -->
+    <div class="flex-1 min-h-0 flex mx-auto w-full max-w-[1180px] px-6 pt-4 gap-10">
+      <div class="w-[400px] shrink-0 space-y-6 overflow-y-auto pb-8 pipo-no-scrollbar">
+        {@render faceHero()}
+        {@render moods()}
       </div>
 
       <main
         bind:this={mainScrollEl}
-        class="flex-1 min-h-0 overflow-y-auto overscroll-y-contain pr-1 pb-10 max-w-[680px]"
+        class="flex-1 min-h-0 overflow-y-auto overscroll-y-contain pr-1 pb-10 max-w-[680px] space-y-6"
       >
-        {#if activeTab === 'face'}
-          <FaceTab bind:expressionPickerOpen />
-        {:else if activeTab === 'moves'}
-          <MovesTab />
-        {:else if activeTab === 'clock'}
-          <ClockTab />
-        {:else}
-          <DeviceTab {themePref} onThemeChange={handleThemeChange} />
-        {/if}
+        {@render tabContent()}
       </main>
     </div>
   {:else}
-    <!-- Phone (< 768px) layout -->
-    <div class="flex-1 min-h-0 flex flex-col">
-      {#if isCompactStrip}
-        <div class="shrink-0 bg-paper px-4 pt-2 pb-1">
-          <OledMirror
-            eyes={{
-              w: bleState.settings.ew,
-              h: bleState.settings.eh,
-              spacing: bleState.settings.es,
-              radius: bleState.settings.er,
-            }}
-            mouthWidth={bleState.settings.mw}
-            mouth={bleState.currentMouth}
-            look={bleState.currentLook}
-            expression={bleState.currentExpression}
-            breathing={{
-              enabled: bleState.breathingEnabled,
-              intensity: bleState.breathingIntensity,
-              speed: bleState.breathingSpeed,
-            }}
-            depth={bleState.settings.dp}
-            edgeMode={bleState.settings.ee}
-            transitionStyle={bleState.settings.tr}
-            power={bleState.connected}
-            wokeAt={bleState.wokeAt}
-            size="strip"
-            stripLabel={stripSummary}
-            onStripClick={() => {
-              activeTab = 'face';
-              handleTabChange();
-            }}
-          />
+    <!-- Phone -->
+    <main
+      bind:this={mainScrollEl}
+      class="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-5 pb-32 space-y-6"
+    >
+      {#if activeTab === 'face'}
+        <!-- Zero-height sticky slot: showing the strip never shifts the hero,
+             so it cannot toggle itself back off. -->
+        <div class="sticky top-0 z-20 h-0 -mx-5">
+          {#if !heroInView}
+            <div transition:rise={{ y: -10, duration: 220 }} class="px-5 pt-1 pb-2 bg-paper">
+              {@render liveMirror('strip', true)}
+            </div>
+          {/if}
+        </div>
+        {@render faceHero()}
+        {@render moods()}
+      {:else}
+        <div class="sticky top-0 z-20 -mx-5 px-5 pt-1 pb-2 bg-paper">
+          {@render liveMirror('strip', true)}
         </div>
       {/if}
-
-      <main
-        bind:this={mainScrollEl}
-        class="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-4 pt-2 pb-8 space-y-3.5"
-      >
-        {#if activeTab === 'face'}
-          <div class="flex items-center gap-3">
-            <Blob
-              shape={0}
-              color="var(--color-butter)"
-              expression={bleState.connected ? (bleState.clockEnabled ? 'sleepy' : bleState.currentExpression) : 'sleepy'}
-              size={40}
-            />
-            <div class="space-y-0.5 min-w-0">
-              <h1 class="type-hero text-ink leading-tight">{heroLine}</h1>
-              <p class="inline-flex items-center gap-2 type-small text-ink-muted">
-                {#if bleState.connected}
-                  <span class="h-2 w-2 rounded-full bg-mint-strong shrink-0" aria-hidden="true"></span>
-                  <span>Connected · {bleState.connectedDevice?.name || 'Pipo'}</span>
-                {:else if bleState.connecting}
-                  <span class="h-2 w-2 rounded-full bg-butter ring-1 ring-edge shrink-0" aria-hidden="true"></span>
-                  <span>Connecting…</span>
-                {:else}
-                  <span class="h-2 w-2 rounded-full bg-track shrink-0" aria-hidden="true"></span>
-                  <span>Disconnected</span>
-                {/if}
-              </p>
-            </div>
-          </div>
-
-          <div class="sticky top-0 z-20 bg-paper pb-1 -mx-4 px-4">
-            <OledMirror
-              eyes={{
-                w: bleState.settings.ew,
-                h: bleState.settings.eh,
-                spacing: bleState.settings.es,
-                radius: bleState.settings.er,
-              }}
-              mouthWidth={bleState.settings.mw}
-              mouth={bleState.currentMouth}
-              look={bleState.currentLook}
-              expression={bleState.currentExpression}
-              breathing={{
-                enabled: bleState.breathingEnabled,
-                intensity: bleState.breathingIntensity,
-                speed: bleState.breathingSpeed,
-              }}
-              depth={bleState.settings.dp}
-              edgeMode={bleState.settings.ee}
-              transitionStyle={bleState.settings.tr}
-              power={bleState.connected}
-              wokeAt={bleState.wokeAt}
-              size="full"
-              lastActionTrigger={bleState.lastActionTrigger}
-              lastGesture={bleState.lastGesture}
-              lastGestureTs={bleState.lastGestureTs}
-              onLook={(cmd, x, y) => {
-                bleState.currentLook = { x, y };
-                void sendCommand(cmd);
-              }}
-              onBlink={() => {
-                void sendCommand('blink');
-              }}
-              onLongPress={() => {
-                expressionPickerOpen = true;
-              }}
-            />
-          </div>
-
-          <div class="flex items-center gap-2 overflow-x-auto pb-0.5 pipo-no-scrollbar">
-            {#each bleState.recentExpressions as expr (expr)}
-              <Chip
-                tone="butter"
-                active={bleState.currentExpression === expr}
-                pressed={bleState.currentExpression === expr}
-                onclick={() => tapQuickExpression(expr)}
-              >
-                {cap(expr)}
-              </Chip>
-            {/each}
-            <Chip tone="neutral" onclick={() => (expressionPickerOpen = true)}>
-              <Plus class="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-              <span>All</span>
-            </Chip>
-          </div>
-
-          <FaceTab bind:expressionPickerOpen />
-        {:else if activeTab === 'moves'}
-          <div class="flex items-center gap-2.5">
-            <Blob shape={1} color="var(--color-blossom)" expression={bleState.currentExpression} size={32} />
-            <h1 class="type-hero text-ink">Moves</h1>
-          </div>
-
-          <div class="pb-1">
-            <OledMirror
-              eyes={{
-                w: bleState.settings.ew,
-                h: bleState.settings.eh,
-                spacing: bleState.settings.es,
-                radius: bleState.settings.er,
-              }}
-              mouthWidth={bleState.settings.mw}
-              mouth={bleState.currentMouth}
-              look={bleState.currentLook}
-              expression={bleState.currentExpression}
-              breathing={{
-                enabled: bleState.breathingEnabled,
-                intensity: bleState.breathingIntensity,
-                speed: bleState.breathingSpeed,
-              }}
-              depth={bleState.settings.dp}
-              edgeMode={bleState.settings.ee}
-              transitionStyle={bleState.settings.tr}
-              power={bleState.connected}
-              wokeAt={bleState.wokeAt}
-              size="medium"
-              lastActionTrigger={bleState.lastActionTrigger}
-              lastGesture={bleState.lastGesture}
-              lastGestureTs={bleState.lastGestureTs}
-              onLook={(cmd, x, y) => {
-                bleState.currentLook = { x, y };
-                void sendCommand(cmd);
-              }}
-              onBlink={() => {
-                void sendCommand('blink');
-              }}
-              onLongPress={() => {
-                expressionPickerOpen = true;
-              }}
-            />
-          </div>
-
-          <MovesTab />
-        {:else if activeTab === 'clock'}
-          <div class="flex items-center gap-2.5">
-            <Blob shape={2} color="var(--color-mint)" expression={bleState.clockEnabled ? 'sleepy' : 'happy'} size={32} />
-            <h1 class="type-hero text-ink">Clock</h1>
-          </div>
-          <ClockTab />
-        {:else}
-          <div class="flex items-center gap-2.5">
-            <Blob shape={3} color="var(--color-sky)" expression={bleState.currentExpression} size={32} />
-            <h1 class="type-hero text-ink">Device</h1>
-          </div>
-          <DeviceTab {themePref} onThemeChange={handleThemeChange} />
-        {/if}
-      </main>
-    </div>
+      {@render tabContent()}
+    </main>
   {/if}
 
   {#if !isDesktop}

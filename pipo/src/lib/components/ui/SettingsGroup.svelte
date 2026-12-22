@@ -21,11 +21,11 @@
   }: Props = $props();
 </script>
 
-<section class="space-y-1.5 {className}">
+<section class="space-y-2.5 {className}">
   {#if label || actionLabel}
-    <div class="flex items-center justify-between gap-3 px-1">
+    <div class="flex items-center justify-between gap-3 min-h-6">
       {#if label}
-        <h2 class="type-label text-ink-muted">{label}</h2>
+        <h2 class="type-section text-ink">{label}</h2>
       {:else}
         <span></span>
       {/if}
@@ -38,9 +38,8 @@
     </div>
   {/if}
   <div
-    class="rounded-[24px] overflow-hidden divide-y divide-edge/80 border border-edge/80 {tone ===
-    'inset'
-      ? 'bg-subtle/70'
+    class="rounded-[28px] overflow-hidden divide-y divide-edge/70 {tone === 'inset'
+      ? 'bg-subtle'
       : 'bg-card shadow-(--pipo-shadow)'}"
   >
     {@render children()}

@@ -26,17 +26,8 @@
     onchange,
   }: Props<string | number> = $props();
 
-  const activeMap: Record<Accent, string> = {
-    butter: 'bg-butter text-[#141210] font-semibold shadow-xs',
-    blossom: 'bg-blossom text-[#141210] font-semibold shadow-xs',
-    mint: 'bg-mint text-[#141210] font-semibold shadow-xs',
-    sky: 'bg-sky text-[#141210] font-semibold shadow-xs',
-    neutral: 'bg-card text-ink font-semibold shadow-xs',
-  };
-
-  let gridCols = $derived(
-    options.length === 2 ? 'grid-cols-2' : options.length === 3 ? 'grid-cols-3' : 'grid-cols-4',
-  );
+  let index = $derived(options.findIndex((o) => o.value === value));
+  let isNeutral = $derived(accent === 'neutral');
 
   function select(next: string | number) {
     if (disabled || value === next) return;
@@ -45,29 +36,46 @@
   }
 </script>
 
+<!-- One pill slides between options rather than each option repainting, so a
+     change reads as movement. Gap and padding are 4px; the maths below relies on it. -->
 <div
   role="radiogroup"
   aria-label={label}
-  class="grid {gridCols} rounded-full bg-subtle border border-edge/80 p-1 gap-1 w-full {disabled
-    ? 'opacity-50'
-    : ''}"
+  class="relative grid rounded-full bg-subtle p-1 gap-1 w-full {disabled ? 'opacity-50' : ''}"
+  style="grid-template-columns: repeat({options.length}, minmax(0, 1fr));"
 >
-  {#each options as opt (opt.value)}
-    {@const selected = value === opt.value}
+  {#if index >= 0}
+    <span
+      aria-hidden="true"
+      class="pipo-seg-pill absolute top-1 bottom-1 left-1 rounded-full {isNeutral
+        ? 'bg-card shadow-xs'
+        : 'bg-plum shadow-(--pipo-shadow)'}"
+      style="width: calc((100% - 8px - {(options.length - 1) * 4}px) / {options.length}); transform: translateX(calc({index} * (100% + 4px)));"
+    ></span>
+  {/if}
+  {#each options as opt, i (opt.value)}
     <button
       type="button"
       role="radio"
-      aria-checked={selected}
+      aria-checked={i === index}
       {disabled}
       onclick={() => select(opt.value)}
-      class="pipo-pressable {size === 'sm'
-        ? 'min-h-[34px] px-2.5 text-[13px]'
-        : 'min-h-[38px] px-3 text-[14px]'} rounded-full leading-none font-medium transition-colors truncate disabled:cursor-not-allowed {selected
-        ? activeMap[accent]
-        : 'text-ink-muted hover:text-ink'}"
+      class="pipo-pressable relative z-10 {size === 'sm'
+        ? 'min-h-[34px] px-2 text-[13px]'
+        : 'min-h-[40px] px-2.5 text-[14px]'} rounded-full leading-none whitespace-nowrap transition-colors duration-200 truncate disabled:cursor-not-allowed {i ===
+      index
+        ? isNeutral
+          ? 'text-ink font-bold'
+          : 'text-plum-ink font-bold'
+        : 'text-ink-muted font-semibold hover:text-ink'}"
     >
       {opt.label}
     </button>
   {/each}
 </div>
 
+<style>
+  .pipo-seg-pill {
+    transition: transform 380ms var(--pipo-ease-spring), width 200ms ease;
+  }
+</style>

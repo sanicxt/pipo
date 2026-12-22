@@ -21,12 +21,6 @@ monitor.log
 venv/
 __pycache__/
 
-# Web frontend artifacts
-web/node_modules/
-web/.svelte-kit/
-web/dist/
-web/.vite/
-web/.cache/
 
 .worktrees/
 .omo/*

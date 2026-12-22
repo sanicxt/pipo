@@ -2,7 +2,7 @@
   import { getContext, type Snippet } from 'svelte';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
 
-  type CardTone = 'card' | 'inset' | 'butter' | 'blossom' | 'mint' | 'sky';
+  type CardTone = 'card' | 'inset' | 'plum' | 'butter' | 'blossom' | 'mint' | 'sky';
 
   interface Props {
     label?: string;
@@ -33,13 +33,18 @@
   let resolvedTone = $derived<CardTone>(tone === 'card' && inSheet ? 'inset' : tone);
 
   const surfaceMap: Record<CardTone, string> = {
-    card: 'bg-card text-ink border border-edge/80 shadow-(--pipo-shadow)',
-    inset: 'bg-subtle/70 text-ink border border-edge/80',
-    butter: 'bg-butter text-[#141210] border border-[#141210]/8',
-    blossom: 'bg-blossom text-[#141210] border border-[#141210]/8',
-    mint: 'bg-mint text-[#141210] border border-[#141210]/8',
-    sky: 'bg-sky text-[#141210] border border-[#141210]/8',
+    card: 'bg-card text-ink shadow-(--pipo-shadow)',
+    inset: 'bg-subtle text-ink',
+    plum: 'bg-plum text-plum-ink shadow-(--pipo-shadow-lg)',
+    butter: 'bg-butter text-[#2B171B]',
+    blossom: 'bg-blossom text-[#2B171B]',
+    mint: 'bg-mint text-[#2B171B]',
+    sky: 'bg-sky text-[#2B171B]',
   };
+
+  let isPlum = $derived(resolvedTone === 'plum');
+
+  let outsideHeading = $derived(!!label && !inSheet && resolvedTone === 'card');
 
   let isPastel = $derived(
     resolvedTone === 'butter' ||
@@ -49,47 +54,65 @@
   );
 </script>
 
-<section
-  class="rounded-[24px] {padded ? 'p-4 md:p-5' : ''} {surfaceMap[resolvedTone]} {className}"
->
-  {#if label || actionLabel}
-    <div
-      class="flex items-center justify-between gap-3 {padded
-        ? title || description
-          ? 'mb-1'
-          : 'mb-3'
-        : 'px-4 pt-4 pb-1'}"
+{#snippet action(onDark: boolean)}
+  {#if actionLabel && onaction}
+    <button
+      type="button"
+      onclick={onaction}
+      class="pipo-underline-link shrink-0 {onDark ? 'text-plum-ink/80 hover:text-plum-ink' : isPastel ? 'text-[#2B171B]/80 hover:text-[#2B171B]' : ''}"
     >
-      {#if label}
-        <h2 class="type-label {isPastel ? 'text-[#141210]/70' : 'text-ink-muted'}">
-          {label}
-        </h2>
-      {:else}
-        <span></span>
-      {/if}
-      {#if actionLabel && onaction}
-        <button
-          type="button"
-          onclick={onaction}
-          class="pipo-underline-link shrink-0 {isPastel ? 'text-[#141210]/80 hover:text-[#141210]' : ''}"
-        >
-          <span>{actionLabel}</span>
-          <ChevronRight class="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-        </button>
-      {/if}
-    </div>
+      <span>{actionLabel}</span>
+      <ChevronRight class="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+    </button>
   {/if}
-  {#if title || description}
-    <div class="{padded ? 'mb-3' : 'px-4 pb-2'}">
-      {#if title}
-        <h3 class="type-title {isPastel ? 'text-[#141210]' : 'text-ink'}">{title}</h3>
-      {/if}
-      {#if description}
-        <p class="type-small mt-0.5 {isPastel ? 'text-[#141210]/75' : 'text-ink-muted'}">
-          {description}
-        </p>
-      {/if}
+{/snippet}
+
+{#snippet body()}
+  <div class="rounded-[28px] {padded ? 'p-5' : ''} {surfaceMap[resolvedTone]} {className}">
+    {#if !outsideHeading && (label || actionLabel)}
+      <div
+        class="flex items-center justify-between gap-3 {padded
+          ? title || description
+            ? 'mb-1'
+            : 'mb-3'
+          : 'px-5 pt-4 pb-1'}"
+      >
+        {#if label}
+          <h2 class="type-label {isPlum ? 'text-plum-ink/70' : isPastel ? 'text-[#2B171B]/70' : 'text-ink-muted'}">
+            {label}
+          </h2>
+        {:else}
+          <span></span>
+        {/if}
+        {@render action(isPlum)}
+      </div>
+    {/if}
+    {#if title || description}
+      <div class={padded ? 'mb-4' : 'px-5 pb-2'}>
+        {#if title}
+          <h3 class="type-title {isPlum ? 'text-plum-ink' : isPastel ? 'text-[#2B171B]' : 'text-ink'}">{title}</h3>
+        {/if}
+        {#if description}
+          <p class="type-small mt-0.5 {isPlum ? 'text-plum-ink/70' : isPastel ? 'text-[#2B171B]/75' : 'text-ink-muted'}">
+            {description}
+          </p>
+        {/if}
+      </div>
+    {/if}
+    {@render children()}
+  </div>
+{/snippet}
+
+<!-- On a page a labelled card gets its title above it, like SettingsGroup, so every
+     section reads the same. Inside sheets the label stays inside the card. -->
+{#if outsideHeading}
+  <section class="space-y-2.5">
+    <div class="flex items-center justify-between gap-3 min-h-6">
+      <h2 class="type-section text-ink">{label}</h2>
+      {@render action(false)}
     </div>
-  {/if}
-  {@render children()}
-</section>
+    {@render body()}
+  </section>
+{:else}
+  <section>{@render body()}</section>
+{/if}

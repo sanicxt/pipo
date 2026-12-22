@@ -1625,3 +1625,63 @@ export class PipoMirrorEngine {
     }
   }
 }
+
+function pathToSvg(path: Path2D1Bit, dx: number, dy: number): string {
+  let d = '';
+  let start = 0;
+  for (const end of path.ends) {
+    for (let i = start; i < end; i++) {
+      const p = path.pts[i];
+      d += `${i === start ? 'M' : 'L'}${(p.x + dx).toFixed(2)} ${(p.y + dy).toFixed(2)}`;
+    }
+    d += 'Z';
+    start = end;
+  }
+  return d;
+}
+
+/**
+ * The resting face for an expression as SVG paths (nonzero fill) in the
+ * 128×64 OLED frame, built with the same eye and mouth geometry the mirror
+ * rasterises. Used by the mascot and the logo so they look like the device.
+ */
+export function faceSvgPath(
+  expression: string,
+  mouth = 'smile',
+  size: { ew: number; eh: number; es: number; mw: number } = { ew: 36, eh: 36, es: 10, mw: 20 },
+): { eyes: string; mouth: string } {
+  const face = EXPR_PRESETS[expression] ?? EXPR_PRESETS.neutral;
+  const sx = size.ew / 40;
+  const sy = size.eh / 40;
+  const rs = Math.min(sx, sy);
+  const leftX = (OLED_W - (size.ew * 2 + size.es)) * 0.5;
+  const eyeCX = [leftX + size.ew * 0.5 - OLED_W * 0.5, leftX + size.ew * 1.5 + size.es - OLED_W * 0.5];
+
+  let eyes = '';
+  let mouthD = '';
+  const path = new Path2D1Bit();
+  for (let i = 0; i < 2; i++) {
+    const s = i ? face.right : face.left;
+    const mirror = i ? -1 : 1;
+    buildEye(
+      path,
+      [s[0] * sx * mirror, s[1] * sy, Math.max(1, s[2] * sy), s[3] * sx, s[4] * mirror, s[5] * mirror,
+        s[6] * rs, s[7] * rs, s[8] * sy, s[9] * sx * mirror, s[10] * sy],
+      eyeCX[i],
+      0,
+    );
+    eyes += pathToSvg(path, OLED_W * 0.5, OLED_H * 0.5);
+  }
+
+  if (mouth !== 'none') {
+    const extent = (e: EyeTuple) => {
+      const cup = Math.max(0, -e[8]);
+      const lift = Math.min(0, e[1]) * Math.min(1, cup * 0.25);
+      return (e[2] + 2 * (cup + lift)) * sy;
+    };
+    const ay = Math.max(extent(face.left), extent(face.right)) * 0.5 + 3.5;
+    buildMouth(path, mouth, size.mw, 0, ay);
+    mouthD = pathToSvg(path, OLED_W * 0.5, OLED_H * 0.5);
+  }
+  return { eyes, mouth: mouthD };
+}

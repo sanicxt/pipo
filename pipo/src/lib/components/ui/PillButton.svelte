@@ -6,6 +6,8 @@
 
   interface Props {
     variant?: 'primary' | 'secondary' | 'subtle' | 'danger';
+    // 'pastel': the button sits on a light accent card, where lime would
+    // wash out, so the primary turns plum instead.
     surface?: 'default' | 'pastel';
     accent?: Accent;
     size?: 'sm' | 'md';
@@ -33,13 +35,26 @@
   }: Props = $props();
 
   const dotMap: Record<Accent, string> = {
-    butter: 'bg-butter text-[#141210]',
-    blossom: 'bg-blossom text-[#141210]',
-    mint: 'bg-mint text-[#141210]',
-    sky: 'bg-sky text-[#141210]',
+    butter: 'bg-butter text-[#2B171B]',
+    blossom: 'bg-blossom text-[#2B171B]',
+    mint: 'bg-mint text-[#2B171B]',
+    sky: 'bg-sky text-[#2B171B]',
   };
 
-  let heightClass = $derived(size === 'sm' ? 'min-h-[38px] text-[14px] leading-5' : 'min-h-[50px] text-[15px] leading-5');
+  let sizeClass = $derived(
+    size === 'sm' ? 'min-h-[38px] text-[14px] leading-5' : 'min-h-[52px] text-[16px] leading-5',
+  );
+  let padClass = $derived(size === 'sm' ? 'px-4' : 'px-6');
+  let widthClass = $derived(fullWidth ? 'w-full' : '');
+  const base =
+    'pipo-pressable inline-flex items-center gap-2 rounded-full font-bold disabled:opacity-40 disabled:cursor-not-allowed';
+
+  let primaryFill = $derived(
+    surface === 'pastel' ? 'bg-[#2B171B] text-[#FBF4EC]' : 'bg-lime text-lime-ink',
+  );
+  let primaryDot = $derived(
+    surface === 'pastel' ? dotMap[accent] : 'bg-[#2B171B] text-lime',
+  );
 </script>
 
 {#if variant === 'primary'}
@@ -47,28 +62,21 @@
     {type}
     {disabled}
     {onclick}
-    class="pipo-pressable inline-flex items-center justify-between gap-2.5 rounded-full {surface ===
-    'pastel'
-      ? 'bg-[#141210] text-[#F5F1EC]'
-      : 'bg-ink text-paper'} {heightClass} {size === 'sm'
-      ? arrow
+    class="{base} justify-between {primaryFill} {sizeClass} {arrow
+      ? size === 'sm'
         ? 'pl-4 pr-1.5'
-        : 'px-4'
-      : arrow
-        ? 'pl-6 pr-2.5'
-        : 'px-6'} font-medium disabled:opacity-40 disabled:cursor-not-allowed {fullWidth
-      ? 'w-full'
-      : ''} {className}"
+        : 'pl-6 pr-2.5'
+      : `${padClass} justify-center`} {widthClass} {className}"
   >
     <span class="flex-1 text-center {arrow && size === 'md' ? 'pl-2' : ''}">
       {@render children()}
     </span>
     {#if arrow}
       <span
-        class="{size === 'sm' ? 'h-6 w-6' : 'h-7 w-7'} shrink-0 rounded-full flex items-center justify-center {dotMap[accent]}"
+        class="{size === 'sm' ? 'h-6 w-6' : 'h-8 w-8'} shrink-0 rounded-full flex items-center justify-center {primaryDot}"
         aria-hidden="true"
       >
-        <ArrowRight class={size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={2} />
+        <ArrowRight class={size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={2.25} />
       </span>
     {/if}
   </button>
@@ -77,12 +85,7 @@
     {type}
     {disabled}
     {onclick}
-    class="pipo-pressable inline-flex items-center justify-center gap-2 rounded-full border border-edge bg-card text-ink hover:border-ink/40 {size ===
-    'sm'
-      ? 'min-h-[38px] px-4 text-[14px] leading-5'
-      : 'min-h-[46px] px-5 text-[15px] leading-5'} font-medium disabled:opacity-40 disabled:cursor-not-allowed {fullWidth
-      ? 'w-full'
-      : ''} {className}"
+    class="{base} justify-center bg-card text-ink shadow-(--pipo-shadow) hover:bg-subtle {sizeClass} {padClass} {widthClass} {className}"
   >
     {@render children()}
   </button>
@@ -91,12 +94,7 @@
     {type}
     {disabled}
     {onclick}
-    class="pipo-pressable inline-flex items-center justify-center gap-2 rounded-full border border-err/40 bg-err-soft text-err {size ===
-    'sm'
-      ? 'min-h-[38px] px-4 text-[14px] leading-5'
-      : 'min-h-[46px] px-5 text-[15px] leading-5'} font-medium disabled:opacity-40 disabled:cursor-not-allowed {fullWidth
-      ? 'w-full'
-      : ''} {className}"
+    class="{base} justify-center bg-err-soft text-err {sizeClass} {padClass} {widthClass} {className}"
   >
     {@render children()}
   </button>
@@ -105,12 +103,7 @@
     {type}
     {disabled}
     {onclick}
-    class="pipo-pressable inline-flex items-center justify-center gap-2 rounded-full bg-subtle text-ink hover:bg-track {size ===
-    'sm'
-      ? 'min-h-[38px] px-4 text-[14px] leading-5'
-      : 'min-h-[46px] px-5 text-[15px] leading-5'} font-medium disabled:opacity-40 disabled:cursor-not-allowed {fullWidth
-      ? 'w-full'
-      : ''} {className}"
+    class="{base} justify-center bg-subtle text-ink hover:bg-track {sizeClass} {padClass} {widthClass} {className}"
   >
     {@render children()}
   </button>

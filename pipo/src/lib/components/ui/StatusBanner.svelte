@@ -25,9 +25,9 @@
   };
 
   const pastelStyleMap: Record<Tone, string> = {
-    offline: 'bg-[#141210]/8 text-[#141210] border border-[#141210]/15',
-    info: 'bg-[#141210]/8 text-[#141210] border border-[#141210]/15',
-    warning: 'bg-[#141210]/10 text-[#141210] border border-[#141210]/18',
+    offline: 'bg-[#2B171B]/8 text-[#2B171B] border border-[#2B171B]/15',
+    info: 'bg-[#2B171B]/8 text-[#2B171B] border border-[#2B171B]/15',
+    warning: 'bg-[#2B171B]/10 text-[#2B171B] border border-[#2B171B]/18',
     error: 'bg-[#FDECEC] text-[#A62328] border border-[#D93D42]/30',
     success: 'bg-[#DCF2E9] text-[#14533C] border border-[#37A879]/35',
   };
@@ -41,7 +41,7 @@
         ? 'text-[#A62328]'
         : tone === 'success'
           ? 'text-[#1E7A56]'
-          : 'text-[#141210]/80'
+          : 'text-[#2B171B]/80'
       : tone === 'error'
         ? ''
         : tone === 'success'
@@ -55,13 +55,13 @@
   class="flex items-start gap-2.5 rounded-[14px] px-3.5 py-2.5 type-small font-medium {resolvedStyle} {className}"
 >
   {#if tone === 'offline'}
-    <BluetoothOff class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={1.75} aria-hidden="true" />
+    <BluetoothOff class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={2.2} aria-hidden="true" />
   {:else if tone === 'error'}
-    <AlertCircle class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={1.75} aria-hidden="true" />
+    <AlertCircle class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={2.2} aria-hidden="true" />
   {:else if tone === 'success'}
-    <CheckCircle2 class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={1.75} aria-hidden="true" />
+    <CheckCircle2 class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={2.2} aria-hidden="true" />
   {:else}
-    <Info class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={1.75} aria-hidden="true" />
+    <Info class="w-4 h-4 shrink-0 mt-0.5 {iconClass}" strokeWidth={2.2} aria-hidden="true" />
   {/if}
   <span class="min-w-0 flex-1">{message}</span>
 </div>

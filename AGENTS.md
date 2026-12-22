@@ -6,8 +6,9 @@ repository. `CLAUDE.md` points here.
 ## Project
 
 Pipo is a desk companion bot: an ESP32-C3 driving a 128x64 mono OLED
-(SSD1306/SH1106 over I2C via u8g2), an MPU6050 IMU and a touch sensor. It is
-controlled over BLE from a SvelteKit Web Bluetooth dashboard.
+(SSD1306/SH1106 over I2C via u8g2), an MPU6050/MPU6500 IMU and a touch
+sensor. It is controlled over BLE from the companion app in `pipo/`
+(SvelteKit + Tauri: Web Bluetooth on GitHub Pages, desktop, Android).
 
 | Path | What |
 |---|---|
@@ -16,7 +17,10 @@ controlled over BLE from a SvelteKit Web Bluetooth dashboard.
 | `components/pipo_core/src/command_router.cpp` | Every BLE text command and settings key |
 | `components/pipo_core/src/mochi_eyes_engine.cpp` | Face engine: expressions, transitions, effects |
 | `face_raster` / `face_shapes` / `face_pose` / `spring` | Engine building blocks: scanline rasteriser with dither fills, parametric eye and mouth shapes, 3D head projection, damped springs |
-| `web/` | SvelteKit dashboard (Web Bluetooth); `web/src/lib/ble.svelte.ts` holds device state |
+| `components/pipo_core/src/boards.cpp` | Board profiles (all hardware); `board_custom.cpp` is the user-editable one |
+| `pipo/` | Companion app: SvelteKit 5 + Tauri 2. `src/lib/ble.svelte.ts` holds device state, `src/lib/ble-transport.ts` the Web Bluetooth / native / mock transports, `src/lib/components/tabs/` the Face, Moves, Clock and Device tabs |
+| `pipo/src/lib/oled-renderer.ts` | TypeScript port of the face engine for the app's live OLED mirror |
+| `pipo/src-tauri/` | Rust shell; Android notification forwarding lives under `gen/android` |
 | `tools/face_sim/` | Host simulator for the face engine (see below) |
 | `API.md` | BLE command reference; keep it in sync with `command_router.cpp` |
 
@@ -37,12 +41,21 @@ idf.py build
 - **Do not flash** (`idf.py flash`) unless the user explicitly asks; the user
   flashes the board themselves.
 
-Dashboard:
+Companion app (bun only, never npm/npx):
 
 ```sh
-cd web && npm run build:pages   # CI uses bun with the same script
-npm run check                   # has a few pre-existing errors; add no new ones
+cd pipo && bun install
+bun run check          # 0 errors today (10 warnings); add no new ones
+bun run build:pages    # static site, as CI builds it for GitHub Pages
+bun run dev            # browser preview; add ?mock=1 for a fake device
+bun run tauri dev      # desktop; bun run tauri android build --apk for Android
 ```
+
+- `bun install` can rewrite `pipo/bun.lock`; do not commit that unless
+  dependencies changed on purpose.
+- CI (`.github/workflows/deploy.yml`) runs `bun run check`, deploys the site
+  from `main`, builds the firmware with ESP-IDF v6.1.1, and builds the
+  Android APK on `v*` tags.
 
 ## Face simulator (`tools/face_sim/`)
 
@@ -61,7 +74,7 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   `pick:<expr>[=<mouth>],...`, `morph:<from>,<to>`, `ftime`, `bench`.
   Run one with `build/face_sim/face_sim <scenario> out.bin [depth] [style] [edges]`,
   then `render.py out.bin out [--labeled]`.
-- `ui_sim boot|sleep|menu|clock out.bin` renders the boot, menu and clock screens
+- `ui_sim boot|sleep|menu|clock out.bin` renders the boot, sleep, menu and clock screens
   (`ui_screens.cpp`); render with `render.py` like the face scenarios.
 - `eye_lab` renders eye/mouth parameter sets straight through `face_shapes`
   for tuning shapes (see the header comment in `eye_lab.cpp`).
@@ -83,6 +96,10 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   transition director starts one transition on the next `update()`.
 - Eye presets live in the `kExpr` table (design space: 40 = full eye).
   Effects (uwu, xd, knocked, cry) swap in hidden presets via `shownPreset()`.
+- The app's mirror (`pipo/src/lib/oled-renderer.ts`) re-implements the
+  engine in TypeScript. When an engine change alters what the face looks
+  like (presets, shapes, transitions, effects), update the mirror too, or
+  say that it now differs.
 
 ## Conventions
 
@@ -94,12 +111,14 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   `include/pipo/config.hpp`). A device claims its board id once (NVS
   `board`, see `boards.hpp`) and keeps it across OTA, so every firmware must
   keep every existing profile and never renumber a `BoardId`. `pipo-v1` is
-  the default board; `src/board_custom.cpp` is the user-editable `custom` profile (steps in
-  README, "Custom hardware"). BLE reports hardware read-only (`hw:status`,
-  sync `hardware.props`) and must never change it.
+  the default board; `src/board_custom.cpp` is the user-editable `custom`
+  profile (steps in README, "Board profiles & custom hardware"). BLE reports
+  hardware read-only (`hw:status`, sync `hardware.props`) and must never
+  change it.
 - New commands or settings need: `command_router.cpp`, the NVS load in
-  `application.cpp` if persisted, the sync JSON, `API.md`, and the dashboard
-  (`ble.svelte.ts` plus the relevant component).
+  `application.cpp` if persisted, the sync JSON, `API.md`, and the app
+  (`pipo/src/lib/ble.svelte.ts`, the mock in `ble-transport.ts`, and the
+  relevant tab in `pipo/src/lib/components/tabs/`).
 - Commit messages are semantic (`feat:`, `fix:`, `perf:`, `chore:`).
   **Do not add AI co-author or attribution lines.**
 - Only commit or push when asked. Never commit `components/pipo_core/src/tt.txt`

@@ -2,15 +2,20 @@
   import CheckCircle2 from 'lucide-svelte/icons/check-circle-2';
   import AlertCircle from 'lucide-svelte/icons/alert-circle';
   import Info from 'lucide-svelte/icons/info';
+  import { fade } from 'svelte/transition';
   import { toastState } from '$lib/toast.svelte';
+  import { pop } from '$lib/motion';
 </script>
 
 {#if toastState.message}
   <div
     aria-live="polite"
-    class="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 md:inset-x-auto md:right-6 z-50 flex justify-center md:justify-end px-4 md:px-0"
+    class="pointer-events-none fixed inset-x-0 bottom-[calc(6.25rem+env(safe-area-inset-bottom))] md:bottom-6 md:inset-x-auto md:right-6 z-50 flex justify-center md:justify-end px-4 md:px-0"
   >
+    {#key toastState.id}
     <div
+      in:pop
+      out:fade|global={{ duration: 160 }}
       class="inline-flex items-center gap-2 rounded-full px-4 py-2.5 type-small font-medium shadow-(--pipo-shadow-lg) border {toastState.tone ===
       'error'
         ? 'bg-err-soft text-err border-err/30'
@@ -25,5 +30,6 @@
       {/if}
       <span>{toastState.message}</span>
     </div>
+    {/key}
   </div>
 {/if}

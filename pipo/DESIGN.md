@@ -1,62 +1,96 @@
 # Pipo: UI design
 
-A calm, consistent warm-studio companion UI for Pipo (ESP32 + 128×64 OLED). Surfaces stay quiet and neutral
-(`Paper` + crisp `Card` + subtle hairlines) so the live black OLED mirror is always the focal point. Each tab owns
-one restrained pastel accent for active indicators, sliders, and meaningful character moments.
+A warm, chunky companion UI. Cream paper, white rounded cards, one deep plum hero per screen, and lime for the
+main action. The plum Face hero is Pipo itself: the gold robot whose screen is the live, touchable face.
 
-## Palette & Themes
+## Mascot
+
+Pipo is a gold cube-headed robot whose screen shows Pipo's real face: pink pixels on a navy screen, drawn with
+the face engine's own eye and mouth geometry (`faceSvgPath()` in `oled-renderer.ts`). The mascot is never drawn
+with made-up eyes.
+
+- The Face hero *is* the mascot: `OledMirror` with `bot` wraps the live, touchable screen in the gold head and ears.
+  The phone's top strip uses the same screen colours.
+- `PipoBot.svelte` draws the static robot. `variant="head"` (disconnected screen, Device footer),
+  `variant="screen"` (mood tiles, expression picker, reaction cards) and `variant="full"` (whole robot).
+  `expression` picks the engine preset and a matching mouth; eyes blink unless the face is already closed.
+- `static/logo.svg`, `favicon.*`, `assets/logo.png` and the app icons are the head with the neutral face, generated
+  from the same geometry. App icons: head on a plum rounded square, `bunx tauri icon <1024px png>`; Android adaptive
+  background `#3F2129`.
+
+## Palette & themes
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `paper` | `#F7F3EF` | `#171514` | App background |
-| `card` | `#FFFFFF` | `#221F1D` | Elevated page cards & sheets |
-| `subtle` | `#F0EAE3` | `#2D2926` | Inset cards inside sheets, segmented tracks, icon wells |
-| `ink` | `#141210` | `#F5F1EC` | Primary text, active pills |
-| `ink-muted` | `#625C56` | `#ADA59C` | Secondary labels & captions (AA contrast) |
-| `edge` | `#E3DCD3` | `rgba(245,241,236,0.11)` | Hairline borders & dividers |
-| `butter` | `#FFE59A` | `#FFE59A` (soft 15%) | **Face** accent, connect hero card |
-| `blossom` | `#FFB5C1` | `#FFB5C1` (soft 15%) | **Moves** accent |
-| `mint` | `#B7E1D1` | `#B7E1D1` (soft 15%) | **Clock** accent, active switch `#37A879` |
-| `sky` | `#A9D3FF` | `#A9D3FF` (soft 15%) | **Device** accent |
-| `err` | `#D93D42` | `#FF787C` | Errors & destructive actions |
+| `paper` | `#F1E8D9` | `#170E11` | App background |
+| `card` | `#FFFDF9` | `#24181C` | Cards, rows, sheets, floating nav |
+| `subtle` | `#F4ECE0` | `#2F2226` | Inset cards, small pill buttons, inputs |
+| `ink` | `#2B171B` | `#FBF4EC` | Primary text |
+| `ink-muted` | `#76625D` | `#B9A6A0` | Secondary text |
+| `plum` | `#3F2129` | `#4A2833` | Hero cards, active nav tab, active segment |
+| `lime` | `#D4F24C` | same | Primary buttons, "in sync" badges, check marks |
+| `tangerine` | `#FF8A3D` | same | Occasional warm highlight |
+| `butter` / `blossom` / `mint` / `sky` | `#FFC46B` / `#CDB9F6` / `#BCE5C9` / `#B5D4FA` | same | Tab accents: Face / Moves / Clock / Device. Icon circles, selected chips, sliders |
+| `err` | `#C8373C` | lighter | Errors and destructive actions |
 
-- Solid pastel fills always pair with dark text (`#141210`) for AA contrast in both themes.
-- Inside sheets, `Card` automatically switches to `inset` (`bg-subtle/70`) via Svelte context (`pipo-in-sheet`) so
-  nested cards never require manual borders or create double shadows.
-- `PillButton` takes an explicit `accent` matching its tab (`butter`, `blossom`, `mint`, `sky`) and `size="sm" | "md"`.
+- Solid pastel and lime fills always use dark text (`#2B171B`) in both themes.
+- Cards are borderless with a soft plum-tinted shadow. Radii: card 28, tile 24, input 16, sheet 32.
+- Inside sheets, `Card` switches to `inset` via context so nested cards don't double up shadows.
 
 ## Typography
 
-- **UI sans:** `"M PLUS Rounded 1c"` (weights 300, 400, 500, 700), sentence case everywhere.
-- **Tabular numbers:** `"YouTube Marquee", "Roboto Flex Variable"` (`wdth` 25, `wght` 600, `tabular-nums`) via
-  `.type-numeric-xl` (64px clock readout) and `.type-numeric` (18px unified slider & row values).
-- `youtube-marquee.woff2` is git-ignored and loaded only when present (zero 404 errors in release builds).
+- **UI sans:** "M PLUS Rounded 1c" (300–800), sentence case.
+- Scale: `.type-display` (44 px / 800, the hero mood and big stats), `.type-hero`, `.type-title`, `.type-section`
+  (section headings outside cards), `.type-body`, `.type-small`, `.type-label`.
+- The `.type-*` classes live in `@layer components`, so Tailwind utilities (`font-bold`, `text-[13px]`) override them.
+- **Tabular numbers:** `.type-numeric-xl` / `.type-numeric` ("YouTube Marquee" when present, else Roboto Flex).
 
-## Shared Component System
+## Components
 
-- **`SettingsGroup` / `SettingsRow`**: Grouped 58px rows with optional accent icon wells, value, chevron, or trailing
-  `Toggle` (supports rows that both toggle inline and open a detail sheet).
-- **`SegmentedControl`**: Single-choice pill selector for every 2–3 option setting (`12h/24h`, `Driver`, `I2C`,
-  `Touch mode`, `Buzzer`, `WiFi mode`, `Theme`).
-- **`SliderRow`**: Unified label + description + tabular value + themed `Slider` (`h-1.5` track).
-- **`StatusBanner`**: Shared inline status/offline/error notice used consistently across sheets and hero states.
-- **`Toast`**: Global non-blocking confirmation toast above the phone tab bar / bottom-right on desktop.
-- **`Tile` & `Blob`**: Reserved for the expression picker grid, gesture reaction avatars, connect hero, empty states,
-  and subtle footer character — never stamped randomly across unrelated settings rows.
+- **Header:** logo, a title and the device name, then stat badge pills (battery or USB, disconnect). The title is a
+  time-of-day greeting on Face and on desktop, and the tab name on other phone tabs; there is no second page title.
+- **Sections:** every section is a `type-section` heading flush with the card edge, then one card. `Card label=…`
+  renders that heading outside the card on pages and as a small label inside sheets.
+- **Spacing:** 20 px page gutter, 20 px padding inside cards, tiles and rows, 24 px between sections.
+- **Choice sets** are equal-width grids or segmented tracks, never wrapping chip rows: moods (3 columns), quick actions
+  and mouth shapes (5 columns), mouth animations (3), auto-sleep presets (segmented), hardware status (3).
+- **`TabBar`** (phone): floating white pill at the bottom; the active tab is a plum pill with icon and label, the rest
+  are icons.
+- **`PillButton`**: primary is lime with a dark arrow dot; on pastel surfaces primary turns dark. Secondary is white,
+  subtle is beige.
+- **`SettingsGroup` / `SettingsRow`**: white rounded groups of 64 px rows with solid accent icon circles.
+- **`SegmentedControl`**: active segment is plum for every accent.
+- **`Chip`**: only for filters (picker categories) and eye presets in sheets.
+- **Bento tiles**: two-up tiles for the most-checked facts (Device: battery and firmware; Moves: reactions).
+- **`StatusBanner`, `Toast`, `Sheet`**: unchanged roles; the toast sits above the floating nav on phones.
 
-## Workflows
+## Icons
 
-- **Connect:** Warm Butter hero card (`Let's find Pipo.`) → `Find Pipo` sheet with clean signal-bar rows &
-  last-paired reconnect.
-- **Face (`butter`):** Pinned live OLED mirror (phone top / desktop sticky left) + recent chips (`+ All` opens
-  `60dvh` picker with category filters keeping the mirror visible) → **1-tap Quick actions** (`Blink`, `Wink left`,
-  `Wink right`, `Laugh`, `Cry`) → **Mouth** shapes & animations → **Idle motion** (`Breathing` & `Shuffle moods`
-  with inline toggles + tuning sheets) → **Activity**.
-- **Moves (`blossom`):** 2×2 **Reactions** cards showing each gesture's mapped expression blob → tap opens picker
-  (optimistic update + toast) + guided **Calibrate** flow → **Detection** toggles → **Sensitivity** sliders with
-  collapsible **Advanced thresholds** → **Gesture log**.
-- **Clock (`mint`):** Mint time hero with live drift badge (`In sync` / `X min off`) + `Sync now` toast → OLED toggle
-  & segmented `12-hour / 24-hour` → **Sleep timer** slider + quick presets (`Off`, `15 min`, `30 min`, `60 min`).
-- **Device (`sky`):** Grouped rows: **Face and display** (`Eye shape` sheet includes a live mini OLED preview +
-  matched presets, `Display`, `Notifications`), **Connection and power** (`Bluetooth and power`, `WiFi`), **System**
-  (`Firmware update`, `Hardware` icon+word status pills), and **App** (segmented `Theme`, version).
+- Tab icons are custom (`TabIcon.svelte`), drawn in the mascot's style: Pipo's head (Face), a shaken body (Moves),
+  an alarm clock (Clock), slider knobs (Device). The active icon fills in.
+- Other icons are lucide at one weight, `strokeWidth={2.2}`.
+
+## Motion
+
+- Motion settings in `app.css`: `--pipo-ease-spring` for things that land (pills, knobs, presses) and
+  `--pipo-ease-out` for things that arrive. Svelte transitions live in `src/lib/motion.ts` (`rise`, `pop`,
+  `stagger`).
+- Presses spring back (`.pipo-pressable`). Segmented controls, the desktop top nav and toggles slide one pill rather
+  than repainting. The phone tab bar grows the active label open.
+- Tab content settles in on switch (`.pipo-tab-in`), mood tiles and reaction cards stagger in, the hero's mood name
+  rolls in when it changes, new activity entries slide in while older ones glide down, and toasts pop.
+- A reaction card bounces with a ring (`.pipo-bump`) when Pipo reports that gesture.
+- Everything respects `prefers-reduced-motion`: CSS durations collapse globally, and `motion.ts` helpers return
+  instant transitions.
+
+## Screens
+
+- **Connect:** plum card with the sleepy robot head, "Let's find Pipo." and a lime "Find Pipo" button.
+- **Face:** plum hero with the robot (live screen, mood in display type, gesture hint, Blink / All faces) → Moods
+  tiles → Quick actions → Mouth (shape grid, Animate) → Idle motion → Activity. On phones a slim strip sticks to the
+  top once the hero scrolls away.
+- **Moves:** Reactions (2×2, tap for a face grid and calibration) → Detection → Sensitivity (Calm / Balanced / Eager,
+  with a Fine-tune panel for the raw sliders) → Timing (show reaction for, rest between) → Touch (hold to wake or
+  sleep, moved here from Device) → Gesture log. Every preset bar adds the current value when it isn't a preset.
+- **Clock / Device:** a sticky mirror strip, then content. Clock's time card is
+  plum with a lime or butter drift badge. Auto-sleep is one set of preset chips.

@@ -34,6 +34,6 @@
     {disabled}
     bind:value
     oninput={() => oninput?.(value)}
-    class="w-full h-12 rounded-[14px] border border-edge bg-card px-3.5 type-body text-ink placeholder:text-ink-muted/60 focus:outline-2 focus:outline-ink disabled:opacity-45"
+    class="w-full h-12 rounded-[16px] border border-edge bg-subtle px-3.5 type-body text-ink placeholder:text-ink-muted/60 focus:outline-2 focus:outline-ink disabled:opacity-45"
   />
 </div>
