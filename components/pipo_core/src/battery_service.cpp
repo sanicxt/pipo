@@ -1,5 +1,7 @@
 #include "pipo/battery_service.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -14,9 +16,21 @@ namespace {
 
 const char* kTag = "pipo_bat";
 
-constexpr int kSamples = 16;
-constexpr uint32_t kSampleIntervalMs = 2000;
+// Without a 100 nF cap on the 220k/220k divider (110k source impedance), the
+// internal ADC S/H cap needs warm-up reads and outlier rejection from BLE/OLED
+// switching spikes.
+constexpr int kDiscardSamples = 2;
+constexpr int kSamples = 32;
+constexpr int kTrimCount = 4;
+constexpr uint32_t kSampleIntervalMs = 10000;
 constexpr uint32_t kLogIntervalMs = 60000;
+constexpr uint32_t kSaveIntervalMs = 900000;  // Save every 15 min to minimize flash wear.
+constexpr uint32_t kMinCycleSeconds = 1800;   // Ignore short bench tests (< 30 min).
+constexpr int kMinCycleDropMv = 450;
+constexpr int kChargeJumpMv = 200;
+constexpr int kLowCommitMv = 3450;
+constexpr int kFullResetMv = 4120;
+constexpr float kEmaAlpha = 0.15f;
 // Below this the pin is floating or the cell is gone; a protected LiPo cuts
 // out near 2.5-3.0 V, so nothing real reads lower.
 constexpr int kNoCellMv = 2500;
@@ -57,6 +71,175 @@ int BatteryService::percent_from_mv(int mv) {
     return 0;
 }
 
+void BatteryService::load_learning(const LearningState& state) {
+    learn_ = state;
+    if (learn_.learned_max_mv < 3900 || learn_.learned_max_mv > 4350) learn_.learned_max_mv = 4180;
+    if (learn_.learned_min_mv < 3000 || learn_.learned_min_mv > 3700) learn_.learned_min_mv = 3350;
+    if (learn_.cycle_budget_s > 7U * 86400U) learn_.cycle_budget_s = 0;
+    learning_boot_checked_ = false;
+    cycle_committed_ = false;
+    learning_dirty_ = false;
+}
+
+bool BatteryService::consume_learning_dirty() {
+    if (!learning_dirty_) return false;
+    learning_dirty_ = false;
+    return true;
+}
+
+void BatteryService::prepare_sleep(uint32_t now_ms) {
+    if (unit_ == nullptr || pct_ < 0) return;
+    update_learning(now_ms);
+    learn_.last_mv = static_cast<uint16_t>(mv_);
+    learning_dirty_ = true;
+}
+
+int BatteryService::remaining_minutes() const {
+    if (learn_.cycle_budget_s == 0 || pct_ < 0) return -1;
+    if (learn_.active_s >= learn_.cycle_budget_s) return 0;
+    return static_cast<int>((learn_.cycle_budget_s - learn_.active_s) / 60U);
+}
+
+void BatteryService::commit_cycle_if_valid(int end_mv) {
+    if (cycle_committed_) return;
+    // Stop recalibrating after kMaxLearnCycles to avoid continuous drift and extra flash wear.
+    if (learn_.cycles >= kMaxLearnCycles) return;
+    if (learn_.peak_mv < 3950) return;
+    if ((learn_.peak_mv - end_mv) < kMinCycleDropMv) return;
+    if (learn_.active_s < kMinCycleSeconds) return;
+
+    cycle_committed_ = true;
+    learning_dirty_ = true;
+
+    if (learn_.cycle_budget_s == 0 || learn_.cycles == 0) {
+        learn_.cycle_budget_s = learn_.active_s;
+        learn_.learned_max_mv = learn_.peak_mv;
+        learn_.learned_min_mv = static_cast<uint16_t>(std::max(3000, std::min(3700, end_mv)));
+    } else {
+        // Blend new completed cycle smoothly until calibration locks.
+        learn_.cycle_budget_s = (learn_.cycle_budget_s + learn_.active_s) / 2U;
+        learn_.learned_max_mv = static_cast<uint16_t>((learn_.learned_max_mv + learn_.peak_mv) / 2U);
+        const int clamped_min = std::max(3000, std::min(3700, end_mv));
+        learn_.learned_min_mv = static_cast<uint16_t>((learn_.learned_min_mv + clamped_min) / 2);
+    }
+    ++learn_.cycles;
+    ESP_LOGI(kTag, "learned battery cycle %u/%u: budget=%lum min=%dmV max=%dmV%s",
+             static_cast<unsigned>(learn_.cycles),
+             static_cast<unsigned>(kMaxLearnCycles),
+             static_cast<unsigned long>(learn_.cycle_budget_s / 60U),
+             static_cast<int>(learn_.learned_min_mv),
+             static_cast<int>(learn_.learned_max_mv),
+             learn_.cycles >= kMaxLearnCycles ? " [locked]" : "");
+}
+
+int BatteryService::estimate_percent(int mv) const {
+    // Shift voltage slightly toward the learned cell range once a cycle exists.
+    int adj_mv = mv;
+    if (learn_.cycles > 0 && learn_.learned_max_mv > learn_.learned_min_mv + 300) {
+        const float span = static_cast<float>(learn_.learned_max_mv - learn_.learned_min_mv);
+        const float norm = (static_cast<float>(mv) - learn_.learned_min_mv) / span;
+        adj_mv = static_cast<int>(3270.0f + norm * (4200.0f - 3270.0f) + 0.5f);
+    }
+    const int curve_pct = percent_from_mv(adj_mv);
+
+    // Without a learned cycle (or near empty where voltage safety matters), use the curve alone.
+    if (learn_.cycle_budget_s == 0 || mv <= 3500) {
+        return curve_pct;
+    }
+
+    int timer_pct = 100 - static_cast<int>((learn_.active_s * 100ULL) / learn_.cycle_budget_s);
+    timer_pct = std::max(0, std::min(100, timer_pct));
+    return (curve_pct * 7 + timer_pct * 3 + 5) / 10;
+}
+
+void BatteryService::update_learning(uint32_t now_ms) {
+    if (mv_ < kNoCellMv) {
+        last_runtime_ms_ = now_ms;
+        return;
+    }
+
+    if (!learning_boot_checked_) {
+        learning_boot_checked_ = true;
+        last_runtime_ms_ = now_ms;
+        last_save_ms_ = now_ms;
+        cycle_min_mv_ = mv_;
+
+        const bool charged_while_off =
+            (learn_.last_mv >= kNoCellMv && mv_ >= learn_.last_mv + kChargeJumpMv) ||
+            (mv_ >= kFullResetMv && learn_.active_s >= kMinCycleSeconds);
+        if (charged_while_off) {
+            if (learn_.last_mv >= kNoCellMv) {
+                commit_cycle_if_valid(learn_.last_mv);
+            }
+            learn_.active_s = 0;
+            learn_.peak_mv = static_cast<uint16_t>(mv_);
+            cycle_min_mv_ = mv_;
+            cycle_committed_ = false;
+            learn_.flags |= 1U;
+            learn_.last_mv = static_cast<uint16_t>(mv_);
+            learning_dirty_ = true;
+            ESP_LOGI(kTag, "new battery cycle detected on boot (%dmV)", mv_);
+            return;
+        }
+        if ((learn_.flags & 1U) == 0) {
+            learn_.flags |= 1U;
+            learn_.peak_mv = static_cast<uint16_t>(mv_);
+            learn_.active_s = 0;
+            learn_.last_mv = static_cast<uint16_t>(mv_);
+            learning_dirty_ = true;
+        }
+        if (mv_ > learn_.peak_mv) learn_.peak_mv = static_cast<uint16_t>(mv_);
+        return;
+    }
+
+    // Track awake battery runtime in whole seconds (survives 32-bit ms wraparound).
+    const uint32_t dt_ms = now_ms - last_runtime_ms_;
+    last_runtime_ms_ = now_ms;
+    if (dt_ms < 60000U) {
+        runtime_accum_ms_ += dt_ms;
+        if (runtime_accum_ms_ >= 1000U) {
+            learn_.active_s += runtime_accum_ms_ / 1000U;
+            runtime_accum_ms_ %= 1000U;
+        }
+    }
+
+    if (mv_ < cycle_min_mv_ || cycle_min_mv_ == 0) cycle_min_mv_ = mv_;
+
+    // Detect charger/full recharge while awake.
+    if ((mv_ >= cycle_min_mv_ + kChargeJumpMv && learn_.active_s >= 300U) ||
+        (mv_ >= kFullResetMv && learn_.active_s >= kMinCycleSeconds)) {
+        commit_cycle_if_valid(cycle_min_mv_);
+        learn_.active_s = 0;
+        learn_.peak_mv = static_cast<uint16_t>(mv_);
+        cycle_min_mv_ = mv_;
+        cycle_committed_ = false;
+        learn_.last_mv = static_cast<uint16_t>(mv_);
+        learning_dirty_ = true;
+        last_save_ms_ = now_ms;
+        return;
+    }
+
+    if (mv_ > learn_.peak_mv) learn_.peak_mv = static_cast<uint16_t>(mv_);
+
+    // Save the cycle as soon as we reach the low threshold so a BMS cutoff keeps it.
+    if (mv_ <= kLowCommitMv) {
+        commit_cycle_if_valid(mv_);
+    }
+
+    if (static_cast<int32_t>(now_ms - (last_save_ms_ + kSaveIntervalMs)) >= 0) {
+        last_save_ms_ = now_ms;
+        learn_.last_mv = static_cast<uint16_t>(mv_);
+        learning_dirty_ = true;
+    }
+}
+
+void BatteryService::set_calibration(float gain, float offset_mv) {
+    if (gain >= 0.5f && gain <= 1.5f) cal_gain_ = gain;
+    if (offset_mv >= -500.0f && offset_mv <= 500.0f) cal_offset_mv_ = offset_mv;
+    filtered_mv_ = 0.0f;
+    if (unit_ != nullptr) sample();
+}
+
 bool BatteryService::begin(int gpio, float divider) {
     end();
     adc_unit_t unit_id;
@@ -80,7 +263,7 @@ bool BatteryService::begin(int gpio, float divider) {
     // 12 dB covers about 0-2.5 V on the C3, enough for 4.2 V through a 1:2 divider.
     adc_oneshot_chan_cfg_t chan_cfg = {};
     chan_cfg.atten = ADC_ATTEN_DB_12;
-    chan_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
+    chan_cfg.bitwidth = ADC_BITWIDTH_12;
     err = adc_oneshot_config_channel(unit, channel, &chan_cfg);
     if (err != ESP_OK) {
         ESP_LOGW(kTag, "ADC channel config failed: %s", esp_err_to_name(err));
@@ -94,7 +277,7 @@ bool BatteryService::begin(int gpio, float divider) {
     cali_cfg.unit_id = unit_id;
     cali_cfg.chan = channel;
     cali_cfg.atten = ADC_ATTEN_DB_12;
-    cali_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
+    cali_cfg.bitwidth = ADC_BITWIDTH_12;
     if (adc_cali_create_scheme_curve_fitting(&cali_cfg, &cali) != ESP_OK) {
         cali = nullptr;
     }
@@ -109,6 +292,7 @@ bool BatteryService::begin(int gpio, float divider) {
     gpio_ = gpio;
     divider_ = divider > 0.0f ? divider : 1.0f;
     filtered_mv_ = 0.0f;
+    raw_mv_ = 0;
     mv_ = 0;
     pct_ = -1;
     next_sample_ms_ = 0;
@@ -127,13 +311,20 @@ void BatteryService::end() {
     unit_ = nullptr;
     cali_ = nullptr;
     channel_ = -1;
+    raw_mv_ = 0;
     mv_ = 0;
     pct_ = -1;
 }
 
 int BatteryService::read_pin_mv() {
     const auto channel = static_cast<adc_channel_t>(channel_);
-    int sum = 0;
+    // Discard warm-up conversions so the ADC S/H cap settles on high-Z dividers.
+    for (int i = 0; i < kDiscardSamples; ++i) {
+        int raw = 0;
+        (void)adc_oneshot_read(as_unit(unit_), channel, &raw);
+    }
+
+    int readings[kSamples];
     int good = 0;
     for (int i = 0; i < kSamples; ++i) {
         int raw = 0;
@@ -144,22 +335,31 @@ int BatteryService::read_pin_mv() {
         } else {
             mv = raw * 2500 / 4095;
         }
-        sum += mv;
-        ++good;
+        readings[good++] = mv;
     }
-    return good > 0 ? sum / good : -1;
+    if (good <= 0) return -1;
+
+    // Trimmed mean drops RF/display switching spikes without blocking the loop.
+    std::sort(readings, readings + good);
+    const int trim = (good > kTrimCount * 2 + 4) ? kTrimCount : 0;
+    int sum = 0;
+    for (int i = trim; i < good - trim; ++i) {
+        sum += readings[i];
+    }
+    return sum / (good - trim * 2);
 }
 
 void BatteryService::sample() {
     const int pin_mv = read_pin_mv();
     if (pin_mv < 0) return;
-    const float cell_mv = static_cast<float>(pin_mv) * divider_;
-    // Smooth over ~10 s so load spikes (BLE, display) do not jitter the number;
+    const float cell_mv = static_cast<float>(pin_mv) * divider_ * cal_gain_ + cal_offset_mv_;
+    raw_mv_ = static_cast<int>(cell_mv + 0.5f);
+    // Smooth over several readings so load spikes (BLE, display) do not jitter;
     // a big jump (cell plugged in, charger on) resets the filter.
     if (filtered_mv_ <= 0.0f || std::abs(cell_mv - filtered_mv_) > 300.0f) {
         filtered_mv_ = cell_mv;
     } else {
-        filtered_mv_ += (cell_mv - filtered_mv_) * 0.2f;
+        filtered_mv_ += (cell_mv - filtered_mv_) * kEmaAlpha;
     }
     mv_ = static_cast<int>(filtered_mv_ + 0.5f);
 
@@ -167,7 +367,7 @@ void BatteryService::sample() {
         pct_ = -1;
         return;
     }
-    const int pct = percent_from_mv(mv_);
+    const int pct = estimate_percent(mv_);
     // Step only on a 2% change so the clock does not flicker between neighbours.
     if (pct_ < 0 || std::abs(pct - pct_) >= 2 || pct == 0 || pct == 100) {
         pct_ = pct;
@@ -180,12 +380,20 @@ void BatteryService::poll(uint32_t now_ms) {
         next_sample_ms_ = now_ms + kSampleIntervalMs;
         sample();
     }
+    update_learning(now_ms);
     if (static_cast<int32_t>(now_ms - next_log_ms_) >= 0) {
         next_log_ms_ = now_ms + kLogIntervalMs;
         if (pct_ >= 0 && pct_ <= 10) {
             ESP_LOGW(kTag, "battery low: %s", status_string().c_str());
         } else {
-            ESP_LOGI(kTag, "%s", status_string().c_str());
+            const int rem = remaining_minutes();
+            if (rem >= 0) {
+                ESP_LOGI(kTag, "%s est=%dm (cyc=%u)", status_string().c_str(), rem,
+                         static_cast<unsigned>(learn_.cycles));
+            } else {
+                ESP_LOGI(kTag, "%s (learning active=%lum)", status_string().c_str(),
+                         static_cast<unsigned long>(learn_.active_s / 60U));
+            }
         }
     }
 }

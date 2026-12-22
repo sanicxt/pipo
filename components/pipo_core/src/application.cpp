@@ -54,12 +54,30 @@ void Application::open_ble_window(uint32_t now_ms, bool start_advertising) {
   }
 }
 
+void Application::reset_sleep_timer(uint32_t now_ms) {
+  sleep_timer_deadline_ms_ =
+      sleep_timer_minutes_ > 0 ? now_ms + sleep_timer_minutes_ * 60000U : 0;
+}
+
 void Application::enter_sleep(uint32_t now_ms) {
   if (!power_.can_deep_sleep()) {
     // Checked before the sleep animation so the face and BLE stay up.
     ESP_LOGW(kTag, "deep sleep skipped: %s", power_.touch_enabled() ? "no power control pin" : "no touch pin to wake from");
     sleep_timer_deadline_ms_ = 0;  // don't retry every frame
     return;
+  }
+  sleep_requested_ = false;
+  battery_.prepare_sleep(now_ms);
+  if (battery_.consume_learning_dirty()) {
+    const auto& ls = battery_.learning_state();
+    preferences_.putUInt("bl_act", ls.active_s);
+    preferences_.putUInt("bl_cyc_s", ls.cycle_budget_s);
+    preferences_.putUInt("bl_pk", ls.peak_mv);
+    preferences_.putUInt("bl_last", ls.last_mv);
+    preferences_.putUInt("bl_max", ls.learned_max_mv);
+    preferences_.putUInt("bl_min", ls.learned_min_mv);
+    preferences_.putUInt("bl_cnt", ls.cycles);
+    preferences_.putUInt("bl_flg", ls.flags);
   }
   if (display_ && eyes_) {
     bool was_shuffle = shuffle_.enabled();
@@ -88,6 +106,7 @@ void Application::enter_sleep(uint32_t now_ms) {
     display_->set_contrast(contrast);
     if (was_shuffle) shuffle_.set_enabled(true);
     eyes_->reset_emotions();
+    reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
   } else if (display_) {
     display_->clear();
     display_->send_buffer();
@@ -346,6 +365,20 @@ esp_err_t Application::start() {
   hw_.power = power_.power_control_enabled() ? HwState::kPresent : HwState::kAbsent;
 
   battery_.set_show_on_clock(config_.show_battery_on_clock);
+  battery_.set_calibration(preferences_.getFloat("bat_gain", 1.0f),
+                           preferences_.getFloat("bat_off", 0.0f));
+  {
+    BatteryService::LearningState ls;
+    ls.active_s = preferences_.getUInt("bl_act", 0);
+    ls.cycle_budget_s = preferences_.getUInt("bl_cyc_s", 0);
+    ls.peak_mv = static_cast<uint16_t>(preferences_.getUInt("bl_pk", 0));
+    ls.last_mv = static_cast<uint16_t>(preferences_.getUInt("bl_last", 0));
+    ls.learned_max_mv = static_cast<uint16_t>(preferences_.getUInt("bl_max", 4180));
+    ls.learned_min_mv = static_cast<uint16_t>(preferences_.getUInt("bl_min", 3350));
+    ls.cycles = static_cast<uint8_t>(preferences_.getUInt("bl_cnt", 0));
+    ls.flags = static_cast<uint8_t>(preferences_.getUInt("bl_flg", 0));
+    battery_.load_learning(ls);
+  }
   // After the rail settles, so the first reading is not taken on a sagging supply.
   if (config_.has_battery_gauge &&
       battery_.begin(config_.battery_adc_pin, config_.battery_divider_ratio)) {
@@ -545,14 +578,10 @@ esp_err_t Application::start() {
                  preferences_.getUInt("clk_sec", 0));
   was_clock_enabled_ = clock_.enabled();
 
+  // Sync both fields so the first tick does not overwrite the NVS value with 0.
   sleep_timer_minutes_ = preferences_.getUInt("sleep_timer", 0);
-  if (sleep_timer_minutes_ > 0) {
-    sleep_timer_deadline_ms_ =
-        static_cast<uint32_t>(esp_timer_get_time() / 1000ULL) +
-        sleep_timer_minutes_ * 60000U;
-  } else {
-    sleep_timer_deadline_ms_ = 0;
-  }
+  sleep_timer_setting_ = sleep_timer_minutes_;
+  reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
 
   commands_ = std::make_unique<CommandRouter>(preferences_, config_.display,
                                                *display_, *eyes_, gesture_,
@@ -564,6 +593,10 @@ esp_err_t Application::start() {
   commands_->set_buzzer_callback([this](bool on) {
       if (on) buzzer_.play_toggle_on();
       else buzzer_.play_toggle_off();
+  });
+  commands_->set_sleep_callback([this]() {
+      sleep_requested_ = true;
+      sleep_requested_at_ms_ = static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
   });
 
   power_.set_sleep_prepare_callback([this]() {
@@ -597,6 +630,10 @@ void Application::run_queued_commands(uint32_t now_ms) {
   for (const std::string &cmd : batch) {
     const std::string response = commands_->handle(cmd, now_ms);
     if (!response.empty()) ble_.notify_status(response);
+    // Count interactive BLE commands as user activity for battery-saver auto-sleep.
+    if (cmd != "s:" && cmd != "bat" && cmd != "bat:" && cmd != "gcal:status") {
+      reset_sleep_timer(now_ms);
+    }
   }
 }
 
@@ -605,6 +642,17 @@ void Application::tick() {
   ble_.poll();
   run_queued_commands(now_ms);
   battery_.poll(now_ms);
+  if (battery_.consume_learning_dirty()) {
+    const auto& ls = battery_.learning_state();
+    preferences_.putUInt("bl_act", ls.active_s);
+    preferences_.putUInt("bl_cyc_s", ls.cycle_budget_s);
+    preferences_.putUInt("bl_pk", ls.peak_mv);
+    preferences_.putUInt("bl_last", ls.last_mv);
+    preferences_.putUInt("bl_max", ls.learned_max_mv);
+    preferences_.putUInt("bl_min", ls.learned_min_mv);
+    preferences_.putUInt("bl_cnt", ls.cycles);
+    preferences_.putUInt("bl_flg", ls.flags);
+  }
   const bool ota_active = ble_.ota().in_progress() || ble_.ota().reboot_pending() || ble_.ota().error_pending();
   if (settings_dirty_) {
     settings_dirty_ = false;
@@ -677,15 +725,23 @@ void Application::tick() {
   const uint32_t sleep_timer = sleep_timer_setting_;
   if (sleep_timer != sleep_timer_minutes_) {
     sleep_timer_minutes_ = sleep_timer;
-    sleep_timer_deadline_ms_ =
-        sleep_timer > 0 ? now_ms + sleep_timer * 60000U : 0;
+    reset_sleep_timer(now_ms);
   }
-  if (sleep_timer_deadline_ms_ != 0 && now_ms >= sleep_timer_deadline_ms_) {
+  if (sleep_requested_ && !ota_active &&
+      static_cast<int32_t>(now_ms - sleep_requested_at_ms_) >= 150) {
+    enter_sleep(now_ms);
+    return;
+  }
+  if (sleep_timer_deadline_ms_ != 0 &&
+      static_cast<int32_t>(now_ms - sleep_timer_deadline_ms_) >= 0) {
     enter_sleep(now_ms);
     return;
   }
 
   ButtonEvent btn = power_.poll(now_ms);
+  if (btn != ButtonEvent::kNone) {
+    reset_sleep_timer(now_ms);
+  }
   if (btn == ButtonEvent::kShortPress) {
     if (now_ms - last_short_press_ms_ < kDoubleTapThresholdMs) {
       // Double tap detected

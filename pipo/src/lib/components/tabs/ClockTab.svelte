@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Check from 'lucide-svelte/icons/check';
   import Clock from 'lucide-svelte/icons/clock';
+  import Moon from 'lucide-svelte/icons/moon';
   import Card from '$lib/components/ui/Card.svelte';
   import SettingsGroup from '$lib/components/ui/SettingsGroup.svelte';
   import SettingsRow from '$lib/components/ui/SettingsRow.svelte';
@@ -22,14 +23,29 @@
 
   let now = $state(new Date());
   let syncing = $state(false);
+  let sleeping = $state(false);
+  let lastAutoSleepMin = $state(15);
   let isMobile = $derived(isMobilePlatform());
 
   const sleepPresets = [
     { value: 0, label: 'Off' },
+    { value: 5, label: '5 min' },
     { value: 15, label: '15 min' },
     { value: 30, label: '30 min' },
     { value: 60, label: '60 min' },
   ];
+
+  $effect(() => {
+    if (bleState.settings.st > 0) {
+      lastAutoSleepMin = bleState.settings.st;
+    }
+  });
+
+  let canDeepSleep = $derived.by(() => {
+    const props = bleState.hardware.props;
+    if (!props) return true;
+    return props.touch_pin >= 0 && props.power_rail_pin >= 0;
+  });
 
   function pad2(v: number): string {
     return String(v).padStart(2, '0');
@@ -91,6 +107,31 @@
     if (bleState.connected) {
       await sendCommand(`set:st=${minutes}`);
       showToast(minutes === 0 ? 'Sleep timer off' : `Sleep after ${minutes} min`, 'info');
+    }
+  }
+
+  async function toggleAutoSleep(next: boolean) {
+    const minutes = next ? Math.max(5, lastAutoSleepMin || 15) : 0;
+    await setSleepPreset(minutes);
+  }
+
+  async function sleepNow() {
+    if (!bleState.connected || sleeping) return;
+    if (!canDeepSleep) {
+      showToast('Deep sleep needs a touch pin and power rail', 'error');
+      return;
+    }
+    sleeping = true;
+    try {
+      await sendCommand('sleep:now');
+      await new Promise((r) => setTimeout(r, 120));
+      if (bleState.lastStatus === 'sleep:unavailable') {
+        showToast('Deep sleep is unavailable on this board', 'error');
+      } else {
+        showToast('Pipo is going to sleep', 'info');
+      }
+    } finally {
+      sleeping = false;
     }
   }
 
@@ -190,33 +231,67 @@
     </div>
   </SettingsGroup>
 
-  <Card label="Sleep" class="space-y-3">
-    <SliderRow
-      label="Sleep timer"
-      description="Put Pipo to sleep automatically"
-      valueText={bleState.settings.st === 0 ? 'Off' : `${bleState.settings.st} min`}
-      color="mint"
-      min={0}
-      max={120}
-      step={5}
-      disabled={!bleState.connected}
-      value={bleState.settings.st}
-      oninput={(v) => setSettingsSt(v)}
-      onchange={(v) => void sendCommand(`set:st=${v}`)}
-    />
+  <Card label="Sleep" class="space-y-4">
+    <div class="flex items-center justify-between gap-4">
+      <div class="min-w-0">
+        <div class="type-body font-medium text-ink">Battery saver auto-sleep</div>
+        <div class="type-small text-ink-muted">
+          Enter deep sleep after inactivity to save battery. Tap Pipo's head to wake.
+        </div>
+      </div>
+      <Toggle
+        checked={bleState.settings.st > 0}
+        disabled={!bleState.connected || !canDeepSleep}
+        label="Battery saver auto-sleep"
+        onchange={(v) => void toggleAutoSleep(v)}
+      />
+    </div>
 
-    <div class="flex flex-wrap gap-2 pt-1">
-      {#each sleepPresets as preset (preset.value)}
-        <Chip
-          tone="mint"
-          size="sm"
-          active={bleState.settings.st === preset.value}
-          disabled={!bleState.connected}
-          onclick={() => setSleepPreset(preset.value)}
-        >
-          {preset.label}
-        </Chip>
-      {/each}
+    <div class="pt-3 border-t border-edge/80 space-y-3">
+      <SliderRow
+        label="Auto-sleep timer"
+        description="Minutes of inactivity before deep sleep"
+        valueText={bleState.settings.st === 0 ? 'Off' : `${bleState.settings.st} min`}
+        color="mint"
+        min={0}
+        max={120}
+        step={5}
+        disabled={!bleState.connected || !canDeepSleep}
+        value={bleState.settings.st}
+        oninput={(v) => setSettingsSt(v)}
+        onchange={(v) => void sendCommand(`set:st=${v}`)}
+      />
+
+      <div class="flex flex-wrap gap-2">
+        {#each sleepPresets as preset (preset.value)}
+          <Chip
+            tone="mint"
+            size="sm"
+            active={bleState.settings.st === preset.value}
+            disabled={!bleState.connected || !canDeepSleep}
+            onclick={() => setSleepPreset(preset.value)}
+          >
+            {preset.label}
+          </Chip>
+        {/each}
+      </div>
+    </div>
+
+    <div class="pt-3 border-t border-edge/80">
+      <PillButton
+        variant="secondary"
+        fullWidth
+        disabled={!bleState.connected || sleeping || !canDeepSleep}
+        onclick={() => void sleepNow()}
+      >
+        <Moon class="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+        <span>{sleeping ? 'Putting Pipo to sleep…' : 'Sleep now'}</span>
+      </PillButton>
+      {#if bleState.connected && !canDeepSleep}
+        <p class="type-small text-ink-muted mt-2">
+          Deep sleep requires a touch wake pin and switched power rail on this board.
+        </p>
+      {/if}
     </div>
   </Card>
 </div>

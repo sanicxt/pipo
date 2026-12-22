@@ -18,7 +18,11 @@
     startScanning,
     stopScanning,
   } from '$lib/ble.svelte';
-  import { isBluetoothUnsupported, isWebBluetoothTransport } from '$lib/ble-transport';
+  import {
+    getBluetoothSupportIssue,
+    isBluetoothUnsupported,
+    isWebBluetoothTransport,
+  } from '$lib/ble-transport';
   import { showToast } from '$lib/toast.svelte';
 
   interface Props {
@@ -29,6 +33,7 @@
   let hasScanned = $state(false);
   const webBt = isWebBluetoothTransport();
   const btUnsupported = isBluetoothUnsupported();
+  const btIssue = btUnsupported ? getBluetoothSupportIssue() : null;
 
   $effect(() => {
     if (open) {
@@ -91,13 +96,13 @@
   title="Find Pipo"
   description="Tap Pipo's head to wake its Bluetooth if it doesn't appear."
 >
-  {#if btUnsupported}
+  {#if btIssue}
     <Card tone="butter" class="text-center flex flex-col items-center gap-3 py-6">
       <Blob shape={1} color="#FFFFFF" expression="confused" size={72} />
       <div class="space-y-1">
-        <p class="type-body font-medium text-[#141210]">Bluetooth isn't available here</p>
+        <p class="type-body font-medium text-[#141210]">{btIssue.title}</p>
         <p class="type-small text-[#141210]/75">
-          Firefox and Safari don't support Web Bluetooth. Open Pipo in Chrome or Edge, or download the Linux or Android app.
+          {btIssue.message}
         </p>
       </div>
       <PillButton surface="pastel" accent="butter" onclick={openDemoMode}>
