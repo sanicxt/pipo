@@ -3,6 +3,7 @@
 import { BLE_CONFIG } from './ble-config';
 import {
   getBleTransport,
+  isWebBluetoothTransport,
   type AdapterStatus,
   type ScannedDevice,
 } from './ble-transport';
@@ -557,6 +558,10 @@ export async function reconnect(): Promise<boolean> {
 }
 
 export async function autoReconnect(): Promise<boolean> {
+  if (isWebBluetoothTransport()) {
+    await refreshAdapterState(false);
+    return false;
+  }
   const saved = await getStoredValue<SavedDevice | null>(LAST_DEVICE_KEY, null);
   bleState.lastSavedDevice = saved;
   if (!saved) {

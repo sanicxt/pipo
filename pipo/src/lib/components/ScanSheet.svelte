@@ -18,7 +18,7 @@
     startScanning,
     stopScanning,
   } from '$lib/ble.svelte';
-  import { isWebBluetoothTransport } from '$lib/ble-transport';
+  import { isBluetoothUnsupported, isWebBluetoothTransport } from '$lib/ble-transport';
   import { showToast } from '$lib/toast.svelte';
 
   interface Props {
@@ -28,10 +28,11 @@
   let { open = $bindable(false) }: Props = $props();
   let hasScanned = $state(false);
   const webBt = isWebBluetoothTransport();
+  const btUnsupported = isBluetoothUnsupported();
 
   $effect(() => {
     if (open) {
-      if (!webBt) {
+      if (!webBt && !btUnsupported) {
         hasScanned = true;
         void startScanning(8000);
       }
@@ -39,6 +40,13 @@
       void stopScanning();
     }
   });
+
+  function openDemoMode() {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('mock', '1');
+    window.location.href = url.toString();
+  }
 
   async function handleWebBtPick() {
     hasScanned = true;
@@ -83,7 +91,20 @@
   title="Find Pipo"
   description="Tap Pipo's head to wake its Bluetooth if it doesn't appear."
 >
-  {#if bleState.permissionDenied}
+  {#if btUnsupported}
+    <Card tone="butter" class="text-center flex flex-col items-center gap-3 py-6">
+      <Blob shape={1} color="#FFFFFF" expression="confused" size={72} />
+      <div class="space-y-1">
+        <p class="type-body font-medium text-[#141210]">Bluetooth isn't available here</p>
+        <p class="type-small text-[#141210]/75">
+          Firefox and Safari don't support Web Bluetooth. Open Pipo in Chrome or Edge, or download the Linux or Android app.
+        </p>
+      </div>
+      <PillButton surface="pastel" accent="butter" onclick={openDemoMode}>
+        Preview demo mode
+      </PillButton>
+    </Card>
+  {:else if bleState.permissionDenied}
     <Card tone="butter" class="space-y-4">
       <div class="flex items-start gap-3">
         <ShieldAlert class="w-5 h-5 text-[#141210] shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
@@ -224,7 +245,7 @@
     {/if}
   {/if}
 
-  {#if bleState.connectError}
+  {#if bleState.connectError && !btUnsupported}
     <StatusBanner tone="error" message={bleState.connectError} />
   {/if}
 </Sheet>
