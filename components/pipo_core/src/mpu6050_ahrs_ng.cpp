@@ -129,18 +129,50 @@ bool Mpu6050AhrsNg::attach(uint8_t addr, uint32_t i2c_clock_hz, uint8_t* whoami)
     return true;
 }
 
-// Full scale +/-250 dps and +/-2 g, ~42 Hz low-pass on both sensors,
-// 1 kHz internal rate.
+// Full scale +/-250 dps and +/-2 g, ~94 Hz low-pass, 200 Hz sample rate,
+// accel + gyro streamed into the FIFO. The wider filter lets short jolts
+// (a knock, a firm pat) through; 200 Hz keeps it under Nyquist.
 void Mpu6050AhrsNg::configure() {
     write_reg(0x1B, 0x00);  // GYRO_CONFIG
     write_reg(0x1C, 0x00);  // ACCEL_CONFIG
-    write_reg(0x1A, 0x03);  // CONFIG: DLPF 3 (6050: gyro + accel; 6500: gyro only)
+    write_reg(0x1A, 0x02);  // CONFIG: DLPF 2 (6050: gyro + accel; 6500: gyro only)
     if (is_6500_family()) {
         // The 6500 filters the accelerometer separately and defaults to a
-        // 460 Hz bandwidth, which makes tilt and gestures noisy.
-        write_reg(0x1D, 0x03);  // ACCEL_CONFIG2: A_DLPF_CFG 3 (44.8 Hz)
+        // 460 Hz bandwidth, which aliases at 200 Hz.
+        write_reg(0x1D, 0x02);  // ACCEL_CONFIG2: A_DLPF_CFG 2 (99 Hz)
     }
-    write_reg(0x19, 0x00);  // SMPLRT_DIV
+    write_reg(0x19, static_cast<uint8_t>(1000 / kSampleHz - 1));  // SMPLRT_DIV: 1 kHz / 5
+    write_reg(0x23, 0x78);  // FIFO_EN: XG, YG, ZG, ACCEL (12 bytes per sample)
+    reset_fifo();
+}
+
+void Mpu6050AhrsNg::reset_fifo() {
+    write_reg(0x6A, 0x04);  // USER_CTRL: FIFO_RESET (also stops it)
+    write_reg(0x6A, 0x40);  // USER_CTRL: FIFO_EN
+    batch_size_ = 0;
+}
+
+int Mpu6050AhrsNg::read_fifo() {
+    uint8_t reg = 0x72;  // FIFO_COUNT_H, FIFO_COUNT_L
+    uint8_t cnt[2] = {};
+    if (i2c_master_transmit_receive(dev_, &reg, 1, cnt, sizeof(cnt), 100) != ESP_OK) {
+        return -1;
+    }
+    const int count = (cnt[0] << 8) | cnt[1];
+    // Too much means the loop stalled (OTA, a long BLE burst) and the FIFO
+    // may have wrapped, which also breaks the 12-byte framing. Old samples
+    // are useless for gestures anyway, so start fresh.
+    if (count > kMaxBatch * 12 || count % 12 != 0) {
+        reset_fifo();
+        return -1;
+    }
+    if (count == 0) return 0;
+    reg = 0x74;  // FIFO_R_W: a burst read keeps popping the FIFO
+    if (i2c_master_transmit_receive(dev_, &reg, 1, fifo_buf_, count, 100) != ESP_OK) {
+        reset_fifo();
+        return -1;
+    }
+    return count / 12;
 }
 
 const char* Mpu6050AhrsNg::chip_name() const {
@@ -179,11 +211,12 @@ bool Mpu6050AhrsNg::read_sensors() {
 }
 
 bool Mpu6050AhrsNg::update() {
-    if (!read_sensors()) {
-        return false;
-    }
-
     if (calibrating_) {
+        // Calibration reads the registers directly; the FIFO is reset once
+        // it is done.
+        if (!read_sensors()) {
+            return false;
+        }
         const int16_t g[3] = {data_.rawGx, data_.rawGy, data_.rawGz};
         const int16_t a[3] = {data_.rawAx, data_.rawAy, data_.rawAz};
         for (int i = 0; i < 3; ++i) {
@@ -218,20 +251,65 @@ bool Mpu6050AhrsNg::update() {
             q_[1] = q_[2] = q_[3] = 0.0f;
             ix_ = iy_ = iz_ = 0.0f;
             last_us_ = esp_timer_get_time();
+            reset_fifo();
         }
         return false;
     }
 
+    batch_size_ = 0;
+    const int n = read_fifo();
+    if (n > 0) {
+        for (int i = 0; i < n; ++i) {
+            const uint8_t* p = fifo_buf_ + i * 12;
+            const int16_t raw[6] = {be16(p[0], p[1]), be16(p[2], p[3]),   be16(p[4], p[5]),
+                                    be16(p[6], p[7]), be16(p[8], p[9]), be16(p[10], p[11])};
+            process_sample(raw, static_cast<float>(kSamplePeriodMs) * 1.0e-3f);
+        }
+        // The Euler angles cost three soft-float trig calls; once per frame
+        // is enough for tilt, so every sample of the batch shares them.
+        compute_euler();
+        for (int i = 0; i < batch_size_; ++i) {
+            batch_[i].pitch = data_.pitch;
+            batch_[i].roll = data_.roll;
+        }
+        last_us_ = esp_timer_get_time();
+        return true;
+    }
+
+    // Empty FIFO (read again within 5 ms) or a reset one: use the live
+    // registers so callers still get a current sample.
+    if (!read_sensors()) {
+        return false;
+    }
     switch (chip_) {
         case ImuChip::kMpu6500: data_.tempC = static_cast<float>(data_.rawTemp) / 333.87f + 21.0f; break;
         case ImuChip::kIcm20689: data_.tempC = static_cast<float>(data_.rawTemp) / 326.8f + 25.0f; break;
         default: data_.tempC = static_cast<float>(data_.rawTemp) / 340.0f + 36.53f; break;
     }
+    const int64_t now_us = esp_timer_get_time();
+    const float dt = static_cast<float>(now_us - last_us_) * 1.0e-6f;
+    last_us_ = now_us;
+    const int16_t raw[6] = {data_.rawAx, data_.rawAy, data_.rawAz, data_.rawGx, data_.rawGy, data_.rawGz};
+    process_sample(raw, dt);
+    compute_euler();
+    batch_[0].pitch = data_.pitch;
+    batch_[0].roll = data_.roll;
+    return true;
+}
+
+// raw: accel x, y, z then gyro x, y, z, chip axes.
+void Mpu6050AhrsNg::process_sample(const int16_t raw[6], float dt) {
+    data_.rawAx = raw[0];
+    data_.rawAy = raw[1];
+    data_.rawAz = raw[2];
+    data_.rawGx = raw[3];
+    data_.rawGy = raw[4];
+    data_.rawGz = raw[5];
 
     const float* m = mount_;
-    const float sax = (static_cast<float>(data_.rawAx) - a_cal_[0]) * a_cal_[3];
-    const float say = (static_cast<float>(data_.rawAy) - a_cal_[1]) * a_cal_[4];
-    const float saz = (static_cast<float>(data_.rawAz) - a_cal_[2]) * a_cal_[5];
+    const float sax = (static_cast<float>(raw[0]) - a_cal_[0]) * a_cal_[3];
+    const float say = (static_cast<float>(raw[1]) - a_cal_[1]) * a_cal_[4];
+    const float saz = (static_cast<float>(raw[2]) - a_cal_[2]) * a_cal_[5];
     const float ax = m[0] * sax + m[1] * say + m[2] * saz;
     const float ay = m[3] * sax + m[4] * say + m[5] * saz;
     const float az = m[6] * sax + m[7] * say + m[8] * saz;
@@ -240,27 +318,28 @@ bool Mpu6050AhrsNg::update() {
     data_.ayG = ay * kAToG;
     data_.azG = az * kAToG;
 
-    const float sgx = static_cast<float>(data_.rawGx) - g_off_[0];
-    const float sgy = static_cast<float>(data_.rawGy) - g_off_[1];
-    const float sgz = static_cast<float>(data_.rawGz) - g_off_[2];
+    const float sgx = static_cast<float>(raw[3]) - g_off_[0];
+    const float sgy = static_cast<float>(raw[4]) - g_off_[1];
+    const float sgz = static_cast<float>(raw[5]) - g_off_[2];
     const float rgx = m[0] * sgx + m[1] * sgy + m[2] * sgz;
     const float rgy = m[3] * sgx + m[4] * sgy + m[5] * sgz;
     const float rgz = m[6] * sgx + m[7] * sgy + m[8] * sgz;
-    const float gx = rgx * kGscale;
-    const float gy = rgy * kGscale;
-    const float gz = rgz * kGscale;
 
     data_.gxDps = rgx * kGToDps;
     data_.gyDps = rgy * kGToDps;
     data_.gzDps = rgz * kGToDps;
 
-    const int64_t now_us = esp_timer_get_time();
-    const float dt = static_cast<float>(now_us - last_us_) * 1.0e-6f;
-    last_us_ = now_us;
+    mahony_update(ax, ay, az, rgx * kGscale, rgy * kGscale, rgz * kGscale, dt);
 
-    mahony_update(ax, ay, az, gx, gy, gz, dt);
-    compute_euler();
-    return true;
+    if (batch_size_ < kMaxBatch) {
+        ImuFrame& f = batch_[batch_size_++];
+        f.ax = data_.axG;
+        f.ay = data_.ayG;
+        f.az = data_.azG;
+        f.gx = data_.gxDps;
+        f.gy = data_.gyDps;
+        f.gz = data_.gzDps;
+    }
 }
 
 void Mpu6050AhrsNg::restart_calibration() {

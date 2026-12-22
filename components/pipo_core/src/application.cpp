@@ -469,13 +469,14 @@ esp_err_t Application::start() {
                     preferences_.getUInt("grt", 1500),
                     preferences_.getUInt("gcf", 70),
                     preferences_.getUInt("gcd", 1500),
-                    preferences_.getString("ga", "happy,angry,curious,neutral"));
+                    preferences_.getString("ga", ""));
   gesture_.set_inverted(preferences_.getBool("ginv", false));
   gesture_.set_shake_threshold(preferences_.getFloat("gst", 200.0f));
   gesture_.set_pat_threshold(preferences_.getFloat("gpt", 0.32f));
   gesture_.set_swipe_threshold(preferences_.getFloat("gvt", 0.45f));
   gesture_.set_touch_threshold(preferences_.getFloat("gtt", 0.05f));
   gesture_.set_pickup_tilt_deg(preferences_.getFloat("gtd", 30.0f));
+  gesture_.set_touch_min_taps(static_cast<uint8_t>(preferences_.getUInt("gtn", 1)));
 
   if (want_touch_detect && touch_probe.detected_pin == TouchProbe::kNotDetected) {
     const uint32_t window_deadline_ms =
@@ -806,7 +807,14 @@ void Application::tick() {
       int idx = gesture_.calibration_gesture_index();
       float new_thresh = gesture_.calibration_new_threshold();
       switch (idx) {
-        case 0: preferences_.putFloat("gpt", new_thresh); break;
+        case 0:
+          // Without an IMU, pat calibration sets the taps per pat instead.
+          if (gesture_.mpu_available()) {
+            preferences_.putFloat("gpt", new_thresh);
+          } else {
+            preferences_.putUInt("gtn", gesture_.touch_min_taps());
+          }
+          break;
         case 1: preferences_.putFloat("gst", new_thresh); break;
         case 2: preferences_.putFloat("gvt", new_thresh); break;
         case 3: preferences_.putFloat("gtd", new_thresh); break;
@@ -887,7 +895,12 @@ void Application::tick() {
     if (hw_.gyro == HwState::kPresent && !gesture_.mpu_available()) {
       hw_.gyro = HwState::kAbsent;
     }
+    gesture_.set_menu_hold_ms(power_.hold_ms());
     const std::string gesture_cmd = gesture_.poll(now_ms, power_.is_pressed());
+    const std::string gesture_name = gesture_.take_event();
+    if (!gesture_name.empty()) ble_.notify_gesture(gesture_name);
+    const std::string gesture_debug = gesture_.take_debug();
+    if (!gesture_debug.empty() && ble_.connected()) ble_.notify_status(gesture_debug);
     if (!gesture_cmd.empty() && !clock_.enabled() && !menu_.is_open()) {
       commands_->handle(gesture_cmd, now_ms);
     }

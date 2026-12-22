@@ -544,6 +544,10 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
     if (starts_with(cmd, "brs=")) { const float value = std::strtof(cmd.substr(4).c_str(), nullptr); eyes_.set_breathing_speed(value); preferences_.putFloat("br_spd", value); return "Breathing speed updated"; }
     if (cmd == "mouth") { eyes_.set_mouth_enabled(false); return "Mouth toggled"; }
     if (cmd == "mpulog") { mpu_verbose_ = !mpu_verbose_; return mpu_verbose_ ? "MPU verbose ON" : "MPU verbose OFF"; }
+    if (cmd == "gdbg" || cmd == "gdbg:on" || cmd == "gdbg:off") {
+        gestures_.set_debug(cmd == "gdbg" ? !gestures_.debug() : cmd == "gdbg:on");
+        return gestures_.debug() ? "gdbg:on" : "gdbg:off";
+    }
 
     // Expression transitions and 3D depth.
     if (cmd == "tr:") return std::string("tr:") + kTransitionNames[eyes_.transition_style()];
@@ -584,12 +588,7 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
         const auto pos = params.find(':');
         if (pos != std::string::npos) {
             gestures_.set_action(std::atoi(params.substr(0, pos).c_str()), trim(params.substr(pos + 1)));
-            std::string actions_csv;
-            for (int i = 0; i < 4; ++i) {
-                actions_csv += gestures_.action(i);
-                if (i < 3) actions_csv += ",";
-            }
-            preferences_.putString("ga", actions_csv);
+            preferences_.putString("ga", gestures_.actions_csv());
             return "ga:ok";
         }
         return "ga:err";
@@ -692,7 +691,7 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
                     if (gestures_.mpu_available()) {
                         preferences_.putFloat("gpt", new_thresh);
                     } else {
-                        preferences_.putUInt("gtap", gestures_.touch_min_taps());
+                        preferences_.putUInt("gtn", gestures_.touch_min_taps());
                     }
                     break;
                 case 1: preferences_.putFloat("gst", new_thresh); break;
