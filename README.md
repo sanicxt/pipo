@@ -185,6 +185,8 @@ tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/
 
 - **`web-build`** — Installs `pipo/` dependencies with Bun, runs `bun run check`, builds the static site with `BASE_PATH=/<repo> bun run build:pages`, and uploads `pipo/build`.
 - **`deploy-web`** — Publishes the static companion app to GitHub Pages.
+- **`linux-build`** — Natively builds **`.deb`**, **`.rpm`**, and **`.AppImage`** packages for both **`x86_64`** (`ubuntu-22.04`) and **`arm64`** (`ubuntu-22.04-arm`).
+- **`flatpak-build`** — Packages **`pipo-x86_64.flatpak`** and **`pipo-aarch64.flatpak`** (`org.gnome.Platform//48`, with BlueZ D-Bus permissions) using the compiled binaries from `linux-build`.
 - **`firmware-build`** — Builds the ESP32-C3 firmware with `espressif/esp-idf-ci-action@v1` (ESP-IDF `v6.0`) and archives `bootloader.bin`, `partition-table.bin`, and app `.bin` artifacts.
 
 ---
