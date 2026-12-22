@@ -951,18 +951,21 @@
   {:else}
     <StatusBanner
       tone="info"
-      message="Live phone forwarding runs in the Android app. You can test Pipo's OLED overlay below."
+      message="Notification sending and forwarding are only available in the Android app. You can still adjust display duration here."
     />
   {/if}
 
   <SettingsGroup label="Forward to Pipo" tone="inset">
     <SettingsRow
       title="Forward notifications"
-      description="Send alerts automatically while connected"
+      description={notifState.supported
+        ? 'Send alerts automatically while connected'
+        : 'Android app only'}
     >
       {#snippet trailing()}
         <Toggle
           checked={notifState.enabled}
+          disabled={!notifState.supported}
           label="Forward notifications"
           onchange={(v) => void updateNotificationPref('enabled', v)}
         />
@@ -976,7 +979,7 @@
       {#snippet trailing()}
         <Toggle
           checked={notifState.messages}
-          disabled={!notifState.enabled}
+          disabled={!notifState.supported || !notifState.enabled}
           label="Messages and apps"
           onchange={(v) => void updateNotificationPref('messages', v)}
         />
@@ -990,7 +993,7 @@
       {#snippet trailing()}
         <Toggle
           checked={notifState.calls}
-          disabled={!notifState.enabled}
+          disabled={!notifState.supported || !notifState.enabled}
           label="Incoming calls"
           onchange={(v) => void updateNotificationPref('calls', v)}
         />
@@ -1004,7 +1007,7 @@
       {#snippet trailing()}
         <Toggle
           checked={notifState.calendar}
-          disabled={!notifState.enabled}
+          disabled={!notifState.supported || !notifState.enabled}
           label="Calendar events"
           onchange={(v) => void updateNotificationPref('calendar', v)}
         />
@@ -1030,16 +1033,20 @@
 
   <Card label="Try it on Pipo" class="space-y-3">
     <p class="type-small text-ink-muted">
-      {bleState.connected
-        ? 'Preview how notifications look on Pipo right now.'
-        : 'Connect to Pipo to send a test notification.'}
+      {#if !notifState.supported}
+        Sending notifications is only available in the Android app.
+      {:else if bleState.connected}
+        Preview how notifications look on Pipo right now.
+      {:else}
+        Connect to Pipo to send a test notification.
+      {/if}
     </p>
     <div class="flex flex-wrap gap-2">
       <PillButton
         variant="primary"
         accent="sky"
         size="sm"
-        disabled={!bleState.connected}
+        disabled={!notifState.supported || !bleState.connected}
         onclick={() => void sendTestMessage()}
       >
         Test message
@@ -1047,7 +1054,7 @@
       <PillButton
         variant="secondary"
         size="sm"
-        disabled={!bleState.connected}
+        disabled={!notifState.supported || !bleState.connected}
         onclick={() => void sendTestCall()}
       >
         Test call
@@ -1055,7 +1062,7 @@
       <PillButton
         variant="subtle"
         size="sm"
-        disabled={!bleState.connected}
+        disabled={!notifState.supported || !bleState.connected}
         onclick={() => void sendDismissCall()}
       >
         End call
