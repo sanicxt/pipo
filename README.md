@@ -181,16 +181,13 @@ tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/
 
 ## CI & Deployment
 
-[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs automatically on pushes to `main` and manual dispatch:
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) builds and deploys automatically on `main`, `v*` tags, and manual dispatch:
 
-- **`web-build`** — Installs `pipo/` dependencies with Bun, runs `bun run check`, builds the static site with `BASE_PATH=/<repo> bun run build:pages`, and uploads `pipo/build`.
-- **`deploy-web`** — Publishes the static companion app to GitHub Pages.
-- **`linux-build`** — Natively builds **`.deb`**, **`.rpm`**, and **`.AppImage`** packages for both **`x86_64`** (`ubuntu-22.04`) and **`arm64`** (`ubuntu-22.04-arm`).
-- **`flatpak-build`** — Packages **`pipo-x86_64.flatpak`** and **`pipo-aarch64.flatpak`** (`org.gnome.Platform//48`, with BlueZ D-Bus permissions) using the compiled binaries from `linux-build`.
-- **`windows-build`** — Builds **`.msi`** and **NSIS `.exe`** installers for **`x64`** and **NSIS `.exe`** for **`arm64`** on standard `windows-latest` runners.
-- **`macos-build`** — Builds **`.dmg`** installers for **Apple Silicon (`arm64`)** and **Intel (`x64`)** on standard `macos-latest` runners (with CoreBluetooth `Info.plist` permissions).
-- **`android-build`** — Builds an **`aarch64` APK**. Automatically produces a signed release APK when `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets are set, otherwise falls back to an installable debug-signed APK.
-- **`firmware-build`** — Builds the ESP32-C3 firmware with `espressif/esp-idf-ci-action@v1` (ESP-IDF `v6.0`) and archives `bootloader.bin`, `partition-table.bin`, and app `.bin` artifacts.
+- **`web-build` / `deploy-web`** (`main`, `workflow_dispatch`) — Installs `pipo/` dependencies with Bun, runs `bun run check`, builds the static site with `BASE_PATH=/<repo> bun run build:pages`, and deploys `pipo/build` to GitHub Pages.
+- **`firmware-build`** (`main`, `v*` tags, `workflow_dispatch`) — Builds the ESP32-C3 firmware with `espressif/esp-idf-ci-action@v1` (ESP-IDF `v6.0`) and archives `bootloader.bin`, `partition-table.bin`, and app `.bin` artifacts.
+- **`android-build`** (`v*` tags, `workflow_dispatch`) — Builds an **`aarch64` APK**. Produces a signed release APK when `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets are set, otherwise falls back to an installable debug-signed APK.
+- **`windows-build`** (`v*` tags, `workflow_dispatch`) — Builds **`.msi`** and **NSIS `.exe`** installers for **`x64`** and **NSIS `.exe`** for **`arm64`** on standard `windows-latest` runners.
+- **`macos-build`** (`v*` tags, `workflow_dispatch`) — Builds **`.dmg`** installers for **Apple Silicon (`arm64`)** and **Intel (`x64`)** on standard `macos-latest` runners (with CoreBluetooth `Info.plist` permissions).
 
 ---
 
