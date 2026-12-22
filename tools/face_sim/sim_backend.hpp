@@ -62,7 +62,7 @@ class SimDisplayBackend final : public DisplayBackend {
   }
   void draw_frame(int x, int y, int w, int h) override { draw_box(x, y, w, h); }
   void draw_rbox(int x, int y, int w, int h, int r) override { fill_rbox(x, y, w, h, r); }
-  void draw_rframe(int, int, int, int, int) override {}
+  void draw_rframe(int x, int y, int w, int h, int r) override { u8g2_DrawRFrame(&u8g2_, x, y, w, h, r); }
   void draw_disc(int x, int y, int r) override { fill_circle(x, y, r); }
   void draw_circle(int x, int y, int r) override { u8g2_DrawCircle(&u8g2_, x, y, r, U8G2_DRAW_ALL); }
   void fill_box(int x, int y, int w, int h) override {

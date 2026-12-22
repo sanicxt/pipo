@@ -1,21 +1,90 @@
 #include "pipo/notification_overlay.hpp"
 #include "pipo/display_backend.hpp"
 #include "pipo/icons/icons.h"
+#include "pipo/ui_screens.hpp"
 
-#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <strings.h>
 
 namespace pipo {
 
-void NotificationOverlay::show_msg(const char* t, const char* b, const uint8_t* ic, uint32_t now, uint32_t dur) {
+void to_font_charset(const char* in, char* out, size_t out_size) {
+    if (out_size == 0) return;
+    const auto* p = reinterpret_cast<const unsigned char*>(in);
+    size_t n = 0;
+    auto put = [&](const char* s) {
+        while (*s != '\0' && n + 1 < out_size) out[n++] = *s++;
+    };
+    while (*p != 0 && n + 1 < out_size) {
+        const unsigned char c = *p;
+        if (c < 0x80) {
+            out[n++] = static_cast<char>(c < 0x20 ? ' ' : c);
+            ++p;
+            continue;
+        }
+        // Decode one UTF-8 sequence; malformed bytes are skipped.
+        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        uint32_t cp = extra == 3 ? (c & 0x07U) : extra == 2 ? (c & 0x0FU) : (c & 0x1FU);
+        ++p;
+        if (extra == 0) continue;
+        bool ok = true;
+        for (int i = 0; i < extra; ++i) {
+            if ((*p & 0xC0U) != 0x80U) {
+                ok = false;
+                break;
+            }
+            cp = (cp << 6) | (*p & 0x3FU);
+            ++p;
+        }
+        if (!ok) continue;
+        if (cp == 0xA0) {
+            put(" ");
+        } else if (cp < 0x100) {
+            out[n++] = static_cast<char>(cp);  // the _tf fonts carry Latin-1
+        } else if (cp == 0x2018 || cp == 0x2019 || cp == 0x2032) {
+            put("'");
+        } else if (cp == 0x201C || cp == 0x201D || cp == 0x2033) {
+            put("\"");
+        } else if (cp == 0x2013 || cp == 0x2014 || cp == 0x2212) {
+            put("-");
+        } else if (cp == 0x2026) {
+            put("...");
+        } else if (cp == 0x2022) {
+            put("*");
+        }
+    }
+    out[n] = '\0';
+    // Dropped emoji leave double or trailing spaces behind.
+    size_t w = 0;
+    for (size_t r = 0; r < n; ++r) {
+        if (out[r] == ' ' && (w == 0 || out[w - 1] == ' ')) continue;
+        out[w++] = out[r];
+    }
+    while (w > 0 && out[w - 1] == ' ') --w;
+    out[w] = '\0';
+}
+
+void NotificationOverlay::show_msg(const char* app_name, const char* text, const uint8_t* ic, uint32_t now,
+                                   uint32_t dur) {
     type = NotificationType::kMessage;
-    std::strncpy(title, t, sizeof(title) - 1);
-    std::strncpy(body, b, sizeof(body) - 1);
-    std::memset(sub, 0, sizeof(sub));
-    std::memset(location, 0, sizeof(location));
+    std::strncpy(app, app_name, sizeof(app) - 1);
+    app[sizeof(app) - 1] = '\0';
+    char clean[sizeof(body)];
+    to_font_charset(text, clean, sizeof(clean));
+    // "Sender: message" from Android; a colon further in is just text.
+    const char* colon = std::strstr(clean, ": ");
+    sender[0] = '\0';
+    if (colon != nullptr && colon > clean && static_cast<size_t>(colon - clean) < sizeof(sender)) {
+        std::memcpy(sender, clean, colon - clean);
+        sender[colon - clean] = '\0';
+        std::strncpy(body, colon + 2, sizeof(body) - 1);
+    } else {
+        std::strncpy(body, clean, sizeof(body) - 1);
+    }
+    body[sizeof(body) - 1] = '\0';
     icon = ic;
     started_ms = now;
     duration_ms = dur;
@@ -24,26 +93,32 @@ void NotificationOverlay::show_msg(const char* t, const char* b, const uint8_t* 
 
 void NotificationOverlay::show_call(const char* caller, const uint8_t* ic, uint32_t now) {
     type = NotificationType::kCall;
-    std::strncpy(title, caller, sizeof(title) - 1);
-    std::memset(body, 0, sizeof(body));
-    std::memset(sub, 0, sizeof(sub));
-    std::memset(location, 0, sizeof(location));
+    app[0] = '\0';
+    to_font_charset(caller, sender, sizeof(sender));
+    body[0] = '\0';
     icon = ic;
     started_ms = now;
     duration_ms = 0;
     active = true;
 }
 
-void NotificationOverlay::show_cal(const char* t, const char* time_str, const char* loc, const uint8_t* ic, uint32_t now, uint32_t dur) {
+void NotificationOverlay::show_cal(const char* title, const char* when, const uint8_t* ic, uint32_t now,
+                                   uint32_t dur) {
     type = NotificationType::kCalendar;
-    std::strncpy(title, t, sizeof(title) - 1);
-    std::strncpy(body, time_str, sizeof(body) - 1);
-    std::strncpy(location, loc, sizeof(location) - 1);
-    std::memset(sub, 0, sizeof(sub));
+    app[0] = '\0';
+    to_font_charset(title, sender, sizeof(sender));
+    to_font_charset(when, body, sizeof(body));
     icon = ic;
     started_ms = now;
     duration_ms = dur;
     active = true;
+}
+
+void NotificationOverlay::end_call(uint32_t now) {
+    if (!active || type != NotificationType::kCall) return;
+    type = NotificationType::kCallEnded;
+    started_ms = now;
+    duration_ms = kCallEndedMs;
 }
 
 void NotificationOverlay::dismiss() {
@@ -52,7 +127,7 @@ void NotificationOverlay::dismiss() {
 }
 
 bool NotificationOverlay::expired(uint32_t now) const {
-    if (type == NotificationType::kCall) return false;
+    if (type == NotificationType::kCall) return now - started_ms >= kCallTimeoutMs;
     return duration_ms > 0 && (now - started_ms) >= duration_ms;
 }
 
@@ -84,180 +159,54 @@ const uint8_t* icon_for_app(const char* app_name) {
     return pipo::icons::notification;
 }
 
+
 namespace {
 
-void draw_header(DisplayBackend& disp, const char* label, const uint8_t* icon, uint32_t now) {
-    disp.set_color(1);
-    disp.fill_box(0, 0, 128, 16);
-    disp.set_color(0);
-
-    disp.draw_xbmp(2, 0, 16, 16, icon);
-
-    disp.set_font_small();
-    disp.draw_text(20, 11, label);
-
-    uint32_t secs = (now / 1000) % 86400;
-    uint8_t hh = static_cast<uint8_t>(secs / 3600);
-    uint8_t mm = static_cast<uint8_t>((secs % 3600) / 60);
-    char time_buf[8];
-    std::snprintf(time_buf, sizeof(time_buf), "%02u:%02u", hh, mm);
-    int tw = disp.text_width(time_buf);
-    disp.draw_text(128 - tw - 2, 11, time_buf);
-
-    disp.set_color(1);
-}
-
-void wrap_text_word(const char* text, int max_width, DisplayBackend& disp,
-                    char lines[3][64], int& line_count) {
-    line_count = 0;
-    std::string remaining = text;
-
-    while (!remaining.empty() && line_count < 3) {
-        if (disp.text_width(remaining.c_str()) <= max_width) {
-            std::strncpy(lines[line_count], remaining.c_str(), 63);
-            lines[line_count][63] = '\0';
-            line_count++;
-            break;
-        }
-
-        int last_space = 0;
-        int best = 0;
-        for (size_t i = 1; i <= remaining.size(); ++i) {
-            if (remaining[i - 1] == ' ') last_space = static_cast<int>(i);
-            std::string sub = remaining.substr(0, i);
-            if (disp.text_width(sub.c_str()) <= max_width) {
-                best = static_cast<int>(i);
-            } else {
-                break;
-            }
-        }
-
-        int break_at = (last_space > 0) ? last_space : best;
-        if (break_at == 0) break_at = 1;
-
-        std::strncpy(lines[line_count], remaining.substr(0, break_at).c_str(), 63);
-        lines[line_count][63] = '\0';
-        line_count++;
-
-        size_t next = static_cast<size_t>(break_at);
-        while (next < remaining.size() && remaining[next] == ' ') next++;
-        remaining = remaining.substr(next);
+// The phone sends icon names; show them the way the apps spell themselves.
+const char* app_label(const char* name) {
+    static const struct { const char* key; const char* label; } kNames[] = {
+        {"whatsapp", "WhatsApp"}, {"discord", "Discord"},   {"telegram", "Telegram"}, {"instagram", "Instagram"},
+        {"email", "Mail"},        {"mail", "Mail"},         {"facebook", "Facebook"}, {"messenger", "Messenger"},
+        {"spotify", "Spotify"},   {"github", "GitHub"},     {"linkedin", "LinkedIn"}, {"youtube", "YouTube"},
+        {"tiktok", "TikTok"},     {"twitter", "X"},         {"x", "X"},               {"reddit", "Reddit"},
+        {"notion", "Notion"},     {"mochi", "Pipo"},        {"clock", "Clock"},       {"alarm", "Alarm"},
+        {"calendar", "Calendar"}, {"phone", "Phone"},       {"settings", "Settings"},
+    };
+    for (const auto& e : kNames) {
+        if (strcasecmp(name, e.key) == 0) return e.label;
     }
+    return name[0] != '\0' ? name : "Notification";
 }
 
 }  // namespace
 
-// ── Message Notification ─────────────────────────────────────────────────────
-
-static void draw_message_overlay(DisplayBackend& disp, const NotificationOverlay& n, uint32_t now) {
-    draw_header(disp, n.title, pipo::icons::notification, now);
-
-    disp.draw_hline(0, 16, 128);
-
-    disp.draw_xbmp(4, 22, 16, 16, n.icon);
-
-    disp.set_font_medium();
-    int max_w = 128 - 24;
-
-    char lines[3][64] = {};
-    int line_count = 0;
-    wrap_text_word(n.body, max_w, disp, lines, line_count);
-
-    // Ellipsis on last line if text was truncated
-    if (line_count > 0) {
-        size_t total_written = 0;
-        for (int i = 0; i < line_count; ++i) total_written += std::strlen(lines[i]);
-        if (total_written < std::strlen(n.body)) {
-            int last = std::min(line_count, 3) - 1;
-            std::string last_line = lines[last];
-            int last_max = (last < 2) ? max_w : (128 - 24);
-            std::string with_dots = last_line + "...";
-            while (!last_line.empty() && disp.text_width(with_dots.c_str()) > last_max) {
-                last_line.pop_back();
-                with_dots = last_line + "...";
-            }
-            if (!last_line.empty()) {
-                std::strncpy(lines[last], with_dots.c_str(), 63);
-                lines[last][63] = '\0';
-            }
-        }
-    }
-
-    for (int i = 0; i < line_count && i < 2; ++i) {
-        disp.draw_text(22, 35 + i * 14, lines[i]);
-    }
-    if (line_count > 2) {
-        disp.set_font_small();
-        disp.draw_text(22, 61, lines[2]);
-    }
-}
-
-// ── Call Screen ──────────────────────────────────────────────────────────────
-
-static void draw_call_screen(DisplayBackend& disp, const NotificationOverlay& n, uint32_t now) {
-    disp.set_color(1);
-    disp.fill_box(0, 0, 128, 64);
-    disp.set_color(0);
-
-    disp.draw_xbmp(56, 8, 16, 16, n.icon);
-
-    disp.set_font_medium();
-    int tw = disp.text_width(n.title);
-    if (tw > 120) {
-        std::string name = n.title;
-        std::string with_dots = name + "...";
-        while (!name.empty() && disp.text_width(with_dots.c_str()) > 120) {
-            name.pop_back();
-            with_dots = name + "...";
-        }
-        disp.draw_text(4, 40, with_dots.c_str());
-    } else {
-        disp.draw_text((128 - tw) / 2, 40, n.title);
-    }
-
-    disp.set_font_small();
-    tw = disp.text_width("Incoming Call");
-    disp.draw_text((128 - tw) / 2, 54, "Incoming Call");
-
-    disp.set_color(1);
-}
-
-// ── Calendar Screen ──────────────────────────────────────────────────────────
-
-static void draw_calendar_screen(DisplayBackend& disp, const NotificationOverlay& n, uint32_t now) {
-    draw_header(disp, "Calendar", pipo::icons::calendar, now);
-    disp.draw_hline(0, 16, 128);
-
-    disp.set_font_medium();
-    int tw = disp.text_width(n.title);
-    disp.draw_text((128 - tw) / 2, 28, n.title);
-
-    if (std::strlen(n.body) > 0) {
-        disp.set_font_small();
-        tw = disp.text_width(n.body);
-        disp.draw_text((128 - tw) / 2, 48, n.body);
-    }
-
-    if (std::strlen(n.location) > 0) {
-        tw = disp.text_width(n.location);
-        disp.draw_text((128 - tw) / 2, 58, n.location);
-    }
-}
-
-// ── Dispatch ─────────────────────────────────────────────────────────────────
-
-void draw_notification(DisplayBackend& disp, const NotificationOverlay& n, uint32_t now) {
+void draw_notification(DisplayBackend& disp, const NotificationOverlay& n, uint32_t now, const char* clock) {
+    ui::NoticeView v;
+    v.icon = n.icon;
+    v.sender = n.sender;
+    v.text = n.body;
+    v.clock = clock != nullptr ? clock : "";
+    v.elapsed_ms = now - n.started_ms;
+    v.duration_ms = n.duration_ms;
     switch (n.type) {
-    case NotificationType::kMessage:
-        draw_message_overlay(disp, n, now);
-        break;
-    case NotificationType::kCall:
-        draw_call_screen(disp, n, now);
-        break;
-    case NotificationType::kCalendar:
-        draw_calendar_screen(disp, n, now);
-        break;
+        case NotificationType::kMessage:
+            v.kind = ui::NoticeKind::kMessage;
+            v.label = app_label(n.app);
+            break;
+        case NotificationType::kCalendar:
+            v.kind = ui::NoticeKind::kEvent;
+            v.label = "up next";
+            break;
+        case NotificationType::kCall:
+            v.kind = ui::NoticeKind::kCall;
+            v.label = "calling";
+            break;
+        case NotificationType::kCallEnded:
+            v.kind = ui::NoticeKind::kCallEnded;
+            v.label = "call ended";
+            break;
     }
+    ui::draw_notice(disp, v);
 }
 
 }  // namespace pipo

@@ -786,13 +786,16 @@ void Application::tick() {
     if (notif_.expired(now_ms)) {
       notif_.dismiss();
     } else {
-      // Button dismisses msg and calendar, but NOT calls
-      if (btn != ButtonEvent::kNone && notif_.type != NotificationType::kCall) {
+      // A tap on the head dismisses any notice; for a call it only quiets
+      // Pipo, the phone keeps ringing.
+      if (btn != ButtonEvent::kNone) {
         notif_.dismiss();
       }
       if (notif_.active) {
+        char clock_text[8];
+        clock_.format_time(clock_text, sizeof(clock_text));
         display_->clear();
-        draw_notification(*display_, notif_, now_ms);
+        draw_notification(*display_, notif_, now_ms, clock_text);
         display_->send_buffer();
         return;
       }

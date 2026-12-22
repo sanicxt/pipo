@@ -200,7 +200,7 @@ void U8g2DisplayBackend::draw_rbox(int x, int y, int w, int h, int r) {
     fill_rbox(x, y, w, h, r);
 }
 void U8g2DisplayBackend::draw_rframe(int x, int y, int w, int h, int r) {
-    // Unused in our code, fallback
+    u8g2_DrawRFrame(handle_, x, y, w, h, r);
 }
 void U8g2DisplayBackend::draw_disc(int x, int y, int r) { fill_circle(x, y, r); }
 void U8g2DisplayBackend::draw_circle(int x, int y, int r) {

@@ -11,7 +11,7 @@
 #   size.sh [build]         linked flash/RAM of the face engine
 #   render_all.sh           the standard set of GIFs and contact sheets
 #   eye_lab out.bin "h=9,w=38,bend=-16:16:9"   eye shape parameter sweeps
-#   ui_sim boot|sleep|menu|clock out.bin                   boot, menu and clock screens
+#   ui_sim boot|sleep|menu|clock|notify out.bin            boot, menu, clock, notifications
 #   face_sim gallery|morph:<from>,<to>|bench   extra scenarios
 cmake_minimum_required(VERSION 3.16)
 project(face_sim C CXX)
@@ -48,8 +48,9 @@ add_executable(eye_lab eye_lab.cpp
 target_include_directories(eye_lab PRIVATE ${REPO}/components/pipo_core/include)
 target_compile_options(eye_lab PRIVATE -O2 -Wall -Wextra)
 
-# Boot, menu and clock screens.
-add_executable(ui_sim ui_sim.cpp ${REPO}/components/pipo_core/src/ui_screens.cpp)
+# Boot, menu, clock and notification screens.
+add_executable(ui_sim ui_sim.cpp ${REPO}/components/pipo_core/src/ui_screens.cpp
+  ${REPO}/components/pipo_core/src/notification_overlay.cpp)
 target_include_directories(ui_sim PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/shim
   ${CMAKE_CURRENT_LIST_DIR}

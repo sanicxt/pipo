@@ -732,7 +732,7 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
         const auto first_colon = rest.find(':');
         if (first_colon == std::string::npos) {
             if (rest == "call:end" && notif_overlay_->type == NotificationType::kCall) {
-                notif_overlay_->dismiss();
+                notif_overlay_->end_call(now_ms);
                 return "Call dismissed";
             }
             return "notify: invalid format";
@@ -741,8 +741,8 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
         const auto payload = rest.substr(first_colon + 1);
         const auto pipe1 = payload.find('|');
         if (type_str == "call" && payload == "end") {
-            if (notif_overlay_->type == NotificationType::kCall) {
-                notif_overlay_->dismiss();
+            if (notif_overlay_->active && notif_overlay_->type == NotificationType::kCall) {
+                notif_overlay_->end_call(now_ms);
                 return "Call dismissed";
             }
             return "No active call";
@@ -764,13 +764,15 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
             return "Message notification shown";
         }
         if (type_str == "cal") {
-            const auto pipe2 = payload.find('|', pipe1 + 1);
-            if (pipe1 == std::string::npos || pipe2 == std::string::npos) return "notify:cal: invalid format";
+            // icon|title|when. Older apps sent icon|when| (no title); that
+            // still shows, with the when as the title.
+            if (pipe1 == std::string::npos) return "notify:cal: invalid format";
             const auto app = payload.substr(0, pipe1);
-            const auto time_str = payload.substr(pipe1 + 1, pipe2 - pipe1 - 1);
-            const auto loc = payload.substr(pipe2 + 1);
+            const auto pipe2 = payload.find('|', pipe1 + 1);
+            const auto title = payload.substr(pipe1 + 1, pipe2 == std::string::npos ? std::string::npos : pipe2 - pipe1 - 1);
+            const auto when = pipe2 == std::string::npos ? std::string() : payload.substr(pipe2 + 1);
             const uint8_t* ic = icon_for_app(app.c_str());
-            notif_overlay_->show_cal(app.c_str(), time_str.c_str(), loc.c_str(), ic, now_ms, notif_duration_ms_);
+            notif_overlay_->show_cal(title.c_str(), when.c_str(), ic, now_ms, notif_duration_ms_);
             return "Calendar notification shown";
         }
         return "notify: unknown type (use msg, call, or cal)";
