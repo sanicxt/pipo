@@ -353,6 +353,8 @@ esp_err_t Application::start() {
   hw_.power = power_.power_control_enabled() ? HwState::kPresent : HwState::kAbsent;
 
   battery_.set_show_on_clock(config_.show_battery_on_clock);
+  battery_.set_calibration(preferences_.getFloat("bat_gain", 1.0f),
+                           preferences_.getFloat("bat_off", 0.0f));
   // After the rail settles, so the first reading is not taken on a sagging supply.
   if (config_.has_battery_gauge &&
       battery_.begin(config_.battery_adc_pin, config_.battery_divider_ratio)) {

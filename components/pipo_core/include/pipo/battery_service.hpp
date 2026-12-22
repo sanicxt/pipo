@@ -16,14 +16,21 @@ class BatteryService {
     bool begin(int gpio, float divider);
     void end();
 
+    // Two-point linear calibration applied to divider voltage before smoothing.
+    void set_calibration(float gain, float offset_mv);
+    float cal_gain() const { return cal_gain_; }
+    float cal_offset_mv() const { return cal_offset_mv_; }
+
     // Samples every few seconds and logs now and then; cheap to call per tick.
     void poll(uint32_t now_ms);
 
     bool enabled() const { return unit_ != nullptr; }
     int pin() const { return gpio_; }
     float divider() const { return divider_; }
-    // Cell voltage in mV, 0 before the first reading.
+    // Cell voltage in mV (smoothed), 0 before the first reading.
     int millivolts() const { return mv_; }
+    // Latest unfiltered cell voltage in mV (for multimeter calibration).
+    int raw_millivolts() const { return raw_mv_; }
     // 0-100, or -1 when disabled, not read yet, or no cell on the pin.
     int percent() const { return pct_; }
     std::string status_string() const;
@@ -45,7 +52,10 @@ class BatteryService {
     int channel_ = -1;
     int gpio_ = -1;
     float divider_ = 2.0f;
+    float cal_gain_ = 1.0f;
+    float cal_offset_mv_ = 0.0f;
     float filtered_mv_ = 0.0f;
+    int raw_mv_ = 0;
     int mv_ = 0;
     int pct_ = -1;
     uint32_t next_sample_ms_ = 0;

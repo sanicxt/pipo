@@ -794,6 +794,39 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
     if (cmd == "bat" || cmd == "bat:") {
         return battery_ != nullptr ? battery_->status_string() : "bat:off";
     }
+    if (cmd == "bat:cal") {
+        if (battery_ == nullptr || !battery_->enabled()) return "bat:off";
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "bat:cal gain=%.4f off=%.1fmV raw=%dmV mv=%dmV",
+                      static_cast<double>(battery_->cal_gain()),
+                      static_cast<double>(battery_->cal_offset_mv()),
+                      battery_->raw_millivolts(), battery_->millivolts());
+        return buf;
+    }
+    if (cmd == "bat:cal=reset") {
+        if (battery_ == nullptr || !battery_->enabled()) return "bat:off";
+        preferences_.putFloat("bat_gain", 1.0f);
+        preferences_.putFloat("bat_off", 0.0f);
+        battery_->set_calibration(1.0f, 0.0f);
+        return "bat:cal reset";
+    }
+    if (starts_with(cmd, "bat:cal=")) {
+        if (battery_ == nullptr || !battery_->enabled()) return "bat:off";
+        const auto parts = split(cmd.substr(8), ',');
+        if (parts.size() != 2) return "bat:cal usage - bat:cal=<gain>,<offset_mv> or reset";
+        const float gain = std::strtof(trim(parts[0]).c_str(), nullptr);
+        const float off_mv = std::strtof(trim(parts[1]).c_str(), nullptr);
+        if (gain < 0.5f || gain > 1.5f || off_mv < -500.0f || off_mv > 500.0f) {
+            return "bat:cal out of range (gain 0.5-1.5, off -500..500mV)";
+        }
+        preferences_.putFloat("bat_gain", gain);
+        preferences_.putFloat("bat_off", off_mv);
+        battery_->set_calibration(gain, off_mv);
+        char buf[80];
+        std::snprintf(buf, sizeof(buf), "bat:cal saved gain=%.4f off=%.1fmV",
+                      static_cast<double>(gain), static_cast<double>(off_mv));
+        return buf;
+    }
     if (starts_with(cmd, "wifi:ssid=")) {
         wifi_.set_ssid(original.substr(10));
         return "ssid saved";

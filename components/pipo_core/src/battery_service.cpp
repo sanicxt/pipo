@@ -1,5 +1,7 @@
 #include "pipo/battery_service.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -14,9 +16,15 @@ namespace {
 
 const char* kTag = "pipo_bat";
 
-constexpr int kSamples = 16;
-constexpr uint32_t kSampleIntervalMs = 2000;
+// Without a 100 nF cap on the 220k/220k divider (110k source impedance), the
+// internal ADC S/H cap needs warm-up reads and outlier rejection from BLE/OLED
+// switching spikes.
+constexpr int kDiscardSamples = 2;
+constexpr int kSamples = 32;
+constexpr int kTrimCount = 4;
+constexpr uint32_t kSampleIntervalMs = 10000;
 constexpr uint32_t kLogIntervalMs = 60000;
+constexpr float kEmaAlpha = 0.15f;
 // Below this the pin is floating or the cell is gone; a protected LiPo cuts
 // out near 2.5-3.0 V, so nothing real reads lower.
 constexpr int kNoCellMv = 2500;
@@ -57,6 +65,13 @@ int BatteryService::percent_from_mv(int mv) {
     return 0;
 }
 
+void BatteryService::set_calibration(float gain, float offset_mv) {
+    if (gain >= 0.5f && gain <= 1.5f) cal_gain_ = gain;
+    if (offset_mv >= -500.0f && offset_mv <= 500.0f) cal_offset_mv_ = offset_mv;
+    filtered_mv_ = 0.0f;
+    if (unit_ != nullptr) sample();
+}
+
 bool BatteryService::begin(int gpio, float divider) {
     end();
     adc_unit_t unit_id;
@@ -80,7 +95,7 @@ bool BatteryService::begin(int gpio, float divider) {
     // 12 dB covers about 0-2.5 V on the C3, enough for 4.2 V through a 1:2 divider.
     adc_oneshot_chan_cfg_t chan_cfg = {};
     chan_cfg.atten = ADC_ATTEN_DB_12;
-    chan_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
+    chan_cfg.bitwidth = ADC_BITWIDTH_12;
     err = adc_oneshot_config_channel(unit, channel, &chan_cfg);
     if (err != ESP_OK) {
         ESP_LOGW(kTag, "ADC channel config failed: %s", esp_err_to_name(err));
@@ -94,7 +109,7 @@ bool BatteryService::begin(int gpio, float divider) {
     cali_cfg.unit_id = unit_id;
     cali_cfg.chan = channel;
     cali_cfg.atten = ADC_ATTEN_DB_12;
-    cali_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
+    cali_cfg.bitwidth = ADC_BITWIDTH_12;
     if (adc_cali_create_scheme_curve_fitting(&cali_cfg, &cali) != ESP_OK) {
         cali = nullptr;
     }
@@ -109,6 +124,7 @@ bool BatteryService::begin(int gpio, float divider) {
     gpio_ = gpio;
     divider_ = divider > 0.0f ? divider : 1.0f;
     filtered_mv_ = 0.0f;
+    raw_mv_ = 0;
     mv_ = 0;
     pct_ = -1;
     next_sample_ms_ = 0;
@@ -127,13 +143,20 @@ void BatteryService::end() {
     unit_ = nullptr;
     cali_ = nullptr;
     channel_ = -1;
+    raw_mv_ = 0;
     mv_ = 0;
     pct_ = -1;
 }
 
 int BatteryService::read_pin_mv() {
     const auto channel = static_cast<adc_channel_t>(channel_);
-    int sum = 0;
+    // Discard warm-up conversions so the ADC S/H cap settles on high-Z dividers.
+    for (int i = 0; i < kDiscardSamples; ++i) {
+        int raw = 0;
+        (void)adc_oneshot_read(as_unit(unit_), channel, &raw);
+    }
+
+    int readings[kSamples];
     int good = 0;
     for (int i = 0; i < kSamples; ++i) {
         int raw = 0;
@@ -144,22 +167,31 @@ int BatteryService::read_pin_mv() {
         } else {
             mv = raw * 2500 / 4095;
         }
-        sum += mv;
-        ++good;
+        readings[good++] = mv;
     }
-    return good > 0 ? sum / good : -1;
+    if (good <= 0) return -1;
+
+    // Trimmed mean drops RF/display switching spikes without blocking the loop.
+    std::sort(readings, readings + good);
+    const int trim = (good > kTrimCount * 2 + 4) ? kTrimCount : 0;
+    int sum = 0;
+    for (int i = trim; i < good - trim; ++i) {
+        sum += readings[i];
+    }
+    return sum / (good - trim * 2);
 }
 
 void BatteryService::sample() {
     const int pin_mv = read_pin_mv();
     if (pin_mv < 0) return;
-    const float cell_mv = static_cast<float>(pin_mv) * divider_;
-    // Smooth over ~10 s so load spikes (BLE, display) do not jitter the number;
+    const float cell_mv = static_cast<float>(pin_mv) * divider_ * cal_gain_ + cal_offset_mv_;
+    raw_mv_ = static_cast<int>(cell_mv + 0.5f);
+    // Smooth over several readings so load spikes (BLE, display) do not jitter;
     // a big jump (cell plugged in, charger on) resets the filter.
     if (filtered_mv_ <= 0.0f || std::abs(cell_mv - filtered_mv_) > 300.0f) {
         filtered_mv_ = cell_mv;
     } else {
-        filtered_mv_ += (cell_mv - filtered_mv_) * 0.2f;
+        filtered_mv_ += (cell_mv - filtered_mv_) * kEmaAlpha;
     }
     mv_ = static_cast<int>(filtered_mv_ + 0.5f);
 

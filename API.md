@@ -143,6 +143,7 @@ fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device
   `{"board":"pipo-v1","panel":"sh1106","addr":"0x3C","w":128,"h":64,"sda":10,"scl":7,"imu":"MPU-6500","touch_mode":"fixed","touch_pin":3,"power_rail_pin":0,"buzzer_pin":4,"status_led_pin":-1,"battery_adc_pin":1,"battery":1,"battery_divider_ratio":2.00}`.
   The same object is in the sync JSON under `hardware.props`.
 - `bat` — battery status: `bat:87% mv=3990 pin=1`, `bat:none pin=1 mv=12` (enabled, no cell on the pin) or `bat:off` (no gauge on this board; set in the board profile, not over BLE). The sync JSON carries `"battery":{"on":0|1,"mv":N,"pct":N}` (`pct` -1 = unknown)
+- `bat:cal` / `bat:cal=<gain>,<offset_mv>` / `bat:cal=reset` — view, set (gain `0.5–1.5`, offset `-500..500 mV`), or reset two-point battery calibration saved in NVS (`bat_gain`, `bat_off`). `bat:cal` also reports the latest unfiltered `raw` mV reading for multimeter calibration.
 - `wifi:ssid=<ssid>` — stores the WiFi SSID in NVS (used for time sync)
 - `wifi:pass=<password>` — stores the WiFi password in NVS
 - `wifi:sync` — one-shot WiFi connect + NTP sync (pool.ntp.org), sets the clock, then disconnects WiFi
