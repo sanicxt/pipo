@@ -89,9 +89,9 @@
           {#if dismissible}
             <Dialog.Close
               aria-label="Close"
-              class="pipo-pressable shrink-0 w-9 h-9 rounded-full bg-subtle border border-edge flex items-center justify-center text-ink outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
+              class="pipo-pressable shrink-0 w-9 h-9 rounded-full bg-subtle flex items-center justify-center text-ink outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
             >
-              <X class="w-4 h-4" strokeWidth={1.75} />
+              <X class="w-4 h-4" strokeWidth={2.2} />
             </Dialog.Close>
           {/if}
         </div>
@@ -109,7 +109,7 @@
     <Drawer.Portal>
       <Drawer.Overlay class={overlayClass} />
       <Drawer.Content
-        class="fixed inset-x-0 bottom-0 z-50 flex flex-col rounded-t-[28px] bg-card text-ink border-t border-edge shadow-(--pipo-shadow-lg) focus:outline-none {previewMirror
+        class="fixed inset-x-0 bottom-0 z-50 flex flex-col rounded-t-[32px] bg-card text-ink shadow-(--pipo-shadow-lg) focus:outline-none {previewMirror
           ? 'max-h-[60dvh]'
           : 'mt-16 max-h-[90dvh]'}"
       >
@@ -124,9 +124,9 @@
           {#if dismissible}
             <Drawer.Close
               aria-label="Close"
-              class="pipo-pressable shrink-0 w-9 h-9 rounded-full bg-subtle border border-edge flex items-center justify-center text-ink outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
+              class="pipo-pressable shrink-0 w-9 h-9 rounded-full bg-subtle flex items-center justify-center text-ink outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
             >
-              <X class="w-4 h-4" strokeWidth={1.75} />
+              <X class="w-4 h-4" strokeWidth={2.2} />
             </Drawer.Close>
           {/if}
         </div>

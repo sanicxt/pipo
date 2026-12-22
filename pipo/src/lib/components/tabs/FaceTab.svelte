@@ -25,6 +25,7 @@
     setShuffleNeutralMax,
   } from '$lib/ble.svelte';
   import { triggerHaptic } from '$lib/platform';
+  import { faceSvgPath } from '$lib/oled-renderer';
   import { showToast } from '$lib/toast.svelte';
 
   interface Props {
@@ -92,8 +93,8 @@
     { id: 'open', label: 'Open' },
     { id: 'ooo', label: 'Ooh' },
     { id: 'flat', label: 'Flat' },
-    { id: 'uwum', label: 'Uwu mouth' },
-    { id: 'xdm', label: 'XD mouth' },
+    { id: 'uwum', label: 'Uwu' },
+    { id: 'xdm', label: 'XD' },
     { id: 'smirk', label: 'Smirk' },
     { id: 'zigzag', label: 'Zigzag' },
     { id: 'bigo', label: 'Big O' },
@@ -105,13 +106,27 @@
     { id: 'wobble', label: 'Wobble' },
   ];
 
+  // Small glyphs in the engine's own style: rounded-square eyes, closed eyes as bars.
   const actions = [
-    { cmd: 'blink', label: 'Blink' },
-    { cmd: 'wink', label: 'Wink left' },
-    { cmd: 'winkr', label: 'Wink right' },
-    { cmd: 'laugh', label: 'Laugh' },
-    { cmd: 'cry', label: 'Cry' },
-  ];
+    { cmd: 'blink', label: 'Blink', glyph: 'blink' },
+    { cmd: 'wink', label: 'Wink L', glyph: 'winkl' },
+    { cmd: 'winkr', label: 'Wink R', glyph: 'winkr' },
+    { cmd: 'laugh', label: 'Laugh', glyph: 'laugh' },
+    { cmd: 'cry', label: 'Cry', glyph: 'cry' },
+  ] as const;
+
+  // Each mouth icon is the engine's own mouth outline, framed on its bounding box.
+  const mouthIcons = Object.fromEntries(
+    mouthTypes.map((m) => {
+      const d = faceSvgPath('neutral', m.id).mouth;
+      const nums = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+      const xs = nums.filter((_, i) => i % 2 === 0);
+      const ys = nums.filter((_, i) => i % 2 === 1);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      return [m.id, { d, viewBox: `${cx - 13} ${cy - 8} 26 16` }];
+    }),
+  );
 
   function cap(s: string): string {
     if (!s) return s;
@@ -165,44 +180,75 @@
   }
 </script>
 
-<div class="space-y-4">
-  <!-- Direct 1-tap quick actions -->
+<div class="space-y-6">
   <Card label="Quick actions">
-    <div class="flex items-center gap-2 overflow-x-auto pipo-no-scrollbar">
+    <div class="grid grid-cols-5 gap-2">
       {#each actions as act (act.cmd)}
-        <PillButton
-          variant="subtle"
-          size="sm"
+        <button
+          type="button"
           disabled={!bleState.connected}
           onclick={() => triggerAction(act.cmd)}
-          class="shrink-0 whitespace-nowrap"
+          class="pipo-pressable group flex flex-col items-center gap-1.5 disabled:opacity-40"
         >
-          {act.label}
-        </PillButton>
+          <span
+            class="grid h-12 w-12 place-items-center rounded-full bg-butter text-[#2B171B] transition-colors group-hover:bg-butter/80"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 24 24" class="h-6 w-6" fill="currentColor">
+              {#if act.glyph === 'laugh'}
+                <path d="M4 13 L7.5 8.5 L11 13 M13 13 L16.5 8.5 L20 13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+              {:else}
+                {#if act.glyph === 'blink' || act.glyph === 'winkl'}
+                  <rect x="4" y="10.5" width="7" height="2.6" rx="1.3" />
+                {:else}
+                  <rect x="4" y="7" width="7" height="9" rx="2.2" />
+                {/if}
+                {#if act.glyph === 'blink' || act.glyph === 'winkr'}
+                  <rect x="13" y="10.5" width="7" height="2.6" rx="1.3" />
+                {:else}
+                  <rect x="13" y="7" width="7" height="9" rx="2.2" />
+                {/if}
+                {#if act.glyph === 'cry'}
+                  <path d="M7.5 17.5 C6.3 19.2 6 19.8 6 20.4 a1.5 1.5 0 0 0 3 0 c0-.6-.3-1.2-1.5-2.9z" />
+                {/if}
+              {/if}
+            </svg>
+          </span>
+          <span class="text-[12px] leading-4 font-bold text-ink">{act.label}</span>
+        </button>
       {/each}
     </div>
   </Card>
 
-  <!-- Direct mouth shape & animation controls -->
-  <Card label="Mouth" class="space-y-4">
-    <div class="flex flex-wrap gap-2">
+  <Card label="Mouth" class="space-y-5">
+    <div class="grid grid-cols-5 gap-2" role="group" aria-label="Mouth shape">
       {#each mouthTypes as m (m.id)}
-        <Chip
-          tone="butter"
-          active={bleState.currentMouth === m.id}
+        <button
+          type="button"
+          aria-pressed={bleState.currentMouth === m.id}
           onclick={() => pickMouth(m.id)}
+          class="pipo-pressable flex flex-col items-center gap-1.5 rounded-[16px] py-2.5 transition-colors {bleState.currentMouth === m.id
+            ? 'bg-plum text-plum-ink'
+            : 'bg-subtle text-ink hover:bg-edge/60'}"
         >
-          {m.label}
-        </Chip>
+          <svg viewBox={mouthIcons[m.id].viewBox} class="h-5 w-8" fill="currentColor" aria-hidden="true">
+            <path d={mouthIcons[m.id].d} />
+          </svg>
+          <span class="text-[12px] leading-4 font-bold">{m.label}</span>
+        </button>
       {/each}
     </div>
 
-    <div class="pt-3 border-t border-edge/80 space-y-3">
-      <div class="flex flex-wrap gap-2">
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="type-body font-bold text-ink">Animate</h3>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
         {#each mouthAnims as anim (anim.id)}
           <PillButton
-            variant="secondary"
+            variant="subtle"
             size="sm"
+            fullWidth
             disabled={!bleState.connected}
             onclick={() => triggerMouthAnim(anim.id)}
           >
@@ -210,7 +256,6 @@
           </PillButton>
         {/each}
       </div>
-
       <SliderRow
         label="Animation length"
         valueText={`${(mouthAnimDuration / 1000).toFixed(1)} s`}
@@ -235,7 +280,7 @@
       onclick={() => (breathingSheetOpen = true)}
     >
       {#snippet leading()}
-        <Wind class="w-[18px] h-[18px]" strokeWidth={1.75} />
+        <Wind class="w-[18px] h-[18px]" strokeWidth={2.2} />
       {/snippet}
       {#snippet trailing()}
         <Toggle
@@ -256,7 +301,7 @@
       onclick={() => (shuffleSheetOpen = true)}
     >
       {#snippet leading()}
-        <Shuffle class="w-[18px] h-[18px]" strokeWidth={1.75} />
+        <Shuffle class="w-[18px] h-[18px]" strokeWidth={2.2} />
       {/snippet}
       {#snippet trailing()}
         <Toggle
@@ -296,11 +341,9 @@
   </div>
 
   <div class="grid grid-cols-3 md:grid-cols-4 gap-2.5 pb-2">
-    {#each filteredExpressions as item, idx (item.id)}
+    {#each filteredExpressions as item (item.id)}
       <Tile
         title={cap(item.id)}
-        tone="butter"
-        blobShape={(idx % 4) as 0 | 1 | 2 | 3}
         expression={item.id}
         compact={true}
         selected={bleState.currentExpression === item.id}

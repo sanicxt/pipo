@@ -9,7 +9,7 @@
   import SettingsGroup from '$lib/components/ui/SettingsGroup.svelte';
   import PillButton from '$lib/components/ui/PillButton.svelte';
   import StatusBanner from '$lib/components/ui/StatusBanner.svelte';
-  import Blob from '$lib/components/Blob.svelte';
+  import PipoBot from '$lib/components/PipoBot.svelte';
   import {
     bleState,
     connectToDevice,
@@ -98,10 +98,10 @@
 >
   {#if btIssue}
     <Card tone="butter" class="text-center flex flex-col items-center gap-3 py-6">
-      <Blob shape={1} color="#FFFFFF" expression="confused" size={72} />
+      <PipoBot variant="head" expression="confused" size={84} />
       <div class="space-y-1">
-        <p class="type-body font-medium text-[#141210]">{btIssue.title}</p>
-        <p class="type-small text-[#141210]/75">
+        <p class="type-body font-medium text-[#2B171B]">{btIssue.title}</p>
+        <p class="type-small text-[#2B171B]/75">
           {btIssue.message}
         </p>
       </div>
@@ -112,10 +112,10 @@
   {:else if bleState.permissionDenied}
     <Card tone="butter" class="space-y-4">
       <div class="flex items-start gap-3">
-        <ShieldAlert class="w-5 h-5 text-[#141210] shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+        <ShieldAlert class="w-5 h-5 text-[#2B171B] shrink-0 mt-0.5" strokeWidth={2.2} aria-hidden="true" />
         <div class="space-y-1">
-          <p class="type-body font-medium text-[#141210]">Bluetooth permission needed</p>
-          <p class="type-small text-[#141210]/75">
+          <p class="type-body font-medium text-[#2B171B]">Bluetooth permission needed</p>
+          <p class="type-small text-[#2B171B]/75">
             Allow nearby Bluetooth access so we can find Pipo.
           </p>
         </div>
@@ -127,10 +127,10 @@
   {:else if bleState.adapterState === 'Off'}
     <Card tone="butter" class="space-y-4">
       <div class="flex items-start gap-3">
-        <BluetoothOff class="w-5 h-5 text-err shrink-0 mt-0.5" strokeWidth={1.75} aria-hidden="true" />
+        <BluetoothOff class="w-5 h-5 text-err shrink-0 mt-0.5" strokeWidth={2.2} aria-hidden="true" />
         <div class="space-y-1">
-          <p class="type-body font-medium text-[#141210]">Bluetooth is off</p>
-          <p class="type-small text-[#141210]/75">
+          <p class="type-body font-medium text-[#2B171B]">Bluetooth is off</p>
+          <p class="type-small text-[#2B171B]/75">
             Bluetooth is off. Turn it on to find Pipo.
           </p>
         </div>
@@ -141,10 +141,10 @@
     </Card>
   {:else if webBt}
     <Card tone="butter" class="text-center flex flex-col items-center gap-3 py-6">
-      <Blob shape={0} color="#FFFFFF" expression="happy" size={72} />
+      <PipoBot variant="head" expression="happy" size={84} />
       <div class="space-y-1">
-        <p class="type-body font-medium text-[#141210]">Connect over Web Bluetooth</p>
-        <p class="type-small text-[#141210]/75">
+        <p class="type-body font-medium text-[#2B171B]">Connect over Web Bluetooth</p>
+        <p class="type-small text-[#2B171B]/75">
           Your browser will ask you to pick your Pipo from a device list.
         </p>
       </div>
@@ -161,10 +161,10 @@
     <div class="flex items-center justify-between gap-3 min-h-[38px]">
       <div class="flex items-center gap-2 type-small text-ink-muted">
         {#if bleState.scanning}
-          <RefreshCw class="w-4 h-4 animate-spin text-ink" strokeWidth={1.75} aria-hidden="true" />
+          <RefreshCw class="w-4 h-4 animate-spin text-ink" strokeWidth={2.2} aria-hidden="true" />
           <span>Scanning nearby…</span>
         {:else}
-          <Bluetooth class="w-4 h-4 text-ink" strokeWidth={1.75} aria-hidden="true" />
+          <Bluetooth class="w-4 h-4 text-ink" strokeWidth={2.2} aria-hidden="true" />
           <span>{bleState.scanResults.length} found</span>
         {/if}
       </div>
@@ -196,7 +196,7 @@
                 class="h-9 w-9 shrink-0 rounded-[12px] bg-sky-soft text-ink flex items-center justify-center"
                 aria-hidden="true"
               >
-                <Bluetooth class="w-[18px] h-[18px]" strokeWidth={1.75} />
+                <Bluetooth class="w-[18px] h-[18px]" strokeWidth={2.2} />
               </span>
               <div class="min-w-0">
                 <div class="type-body font-medium text-ink truncate">{dev.name}</div>
@@ -212,15 +212,15 @@
                 </span>
                 <span class="type-small text-ink-muted">{sig.label}</span>
               </div>
-              <ChevronRight class="w-4 h-4 text-ink-muted" strokeWidth={1.75} aria-hidden="true" />
+              <ChevronRight class="w-4 h-4 text-ink-muted" strokeWidth={2.2} aria-hidden="true" />
             </div>
           </button>
         {/each}
       </SettingsGroup>
     {:else if !bleState.scanning && hasScanned}
       <Card tone="butter" class="text-center flex flex-col items-center gap-3 py-6">
-        <Blob shape={1} color="#FFFFFF" expression="worried" size={72} />
-        <p class="type-body text-[#141210]">
+        <PipoBot variant="head" expression="worried" size={84} />
+        <p class="type-body text-[#2B171B]">
           Couldn't reach Pipo. Move closer and try again.
         </p>
         <PillButton surface="pastel" accent="butter" onclick={() => startScanning(8000)}>
@@ -242,7 +242,7 @@
             <div class="type-body font-medium text-ink truncate">{bleState.lastSavedDevice.name}</div>
             <div class="type-small text-ink-muted truncate">{bleState.lastSavedDevice.address}</div>
           </div>
-          <span class="rounded-full bg-butter px-3.5 py-1.5 text-[13px] font-semibold text-[#141210]">
+          <span class="rounded-full bg-butter px-3.5 py-1.5 text-[13px] font-semibold text-[#2B171B]">
             Reconnect
           </span>
         </button>

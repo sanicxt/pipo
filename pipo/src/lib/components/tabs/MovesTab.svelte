@@ -1,12 +1,16 @@
 <script lang="ts">
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
-  import Blob from '$lib/components/Blob.svelte';
+  import Hand from 'lucide-svelte/icons/hand';
+  import FlipVertical from 'lucide-svelte/icons/flip-vertical-2';
+  import { slide } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import PipoBot from '$lib/components/PipoBot.svelte';
   import Card from '$lib/components/ui/Card.svelte';
   import SettingsGroup from '$lib/components/ui/SettingsGroup.svelte';
   import SettingsRow from '$lib/components/ui/SettingsRow.svelte';
   import SliderRow from '$lib/components/ui/SliderRow.svelte';
-  import Chip from '$lib/components/ui/Chip.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import PillButton from '$lib/components/ui/PillButton.svelte';
   import ActivityList from '$lib/components/ui/ActivityList.svelte';
@@ -31,8 +35,10 @@
     abortCalibration,
     pollCalibrationStatus,
     resetCalibrationState,
+    setSettingsTd,
   } from '$lib/ble.svelte';
   import { showToast } from '$lib/toast.svelte';
+  import { rise, stagger } from '$lib/motion';
 
   const expressions = [
     'happy', 'sad', 'angry', 'love',
@@ -54,6 +60,74 @@
   let activeGestureName = $state<string | null>(null);
   let gestureSheetOpen = $state(false);
   let advancedOpen = $state(false);
+
+  type Preset = { value: number; label: string };
+
+  // Presets cover the common cases; a value set elsewhere (older app, slider)
+  // shows as an extra option instead of leaving nothing selected.
+  function withCurrent(presets: Preset[], current: number, label: (v: number) => string): Preset[] {
+    if (presets.some((p) => p.value === current)) return presets;
+    return [...presets, { value: current, label: label(current) }].sort((a, b) => a.value - b.value);
+  }
+
+  const secs = (ms: number) => `${+(ms / 1000).toFixed(1)} s`;
+
+  let sensitivityOptions = $derived(
+    withCurrent(
+      [
+        { value: 85, label: 'Calm' },
+        { value: 70, label: 'Balanced' },
+        { value: 50, label: 'Eager' },
+      ],
+      bleState.gestureConfidence,
+      (v) => `${v}%`,
+    ),
+  );
+  let showForOptions = $derived(
+    withCurrent([1000, 1500, 3000, 5000].map((v) => ({ value: v, label: secs(v) })), bleState.gestureReactionTime, secs),
+  );
+  let restOptions = $derived(
+    withCurrent([500, 1000, 2000, 4000].map((v) => ({ value: v, label: secs(v) })), bleState.gestureCooldown, secs),
+  );
+  let holdOptions = $derived(
+    withCurrent([1000, 2000, 3000, 5000].map((v) => ({ value: v, label: secs(v) })), bleState.settings.td, secs),
+  );
+
+  async function setConfidence(v: number) {
+    setGestureConfidence(v);
+    await sendCommand(`gcf=${v}`);
+  }
+
+  async function setShowFor(v: number) {
+    setGestureReactionTime(v);
+    await sendCommand(`grt=${v}`);
+  }
+
+  async function setRest(v: number) {
+    setGestureCooldown(v);
+    await sendCommand(`gcd=${v}`);
+  }
+
+  async function setHold(v: number) {
+    setSettingsTd(v);
+    await sendCommand(`set:td=${v}`);
+  }
+
+  // Bounce the card for a gesture Pipo just reported.
+  let bumped = $state<string | null>(null);
+  $effect(() => {
+    // The effect also runs when the tab mounts; only animate a gesture that just happened.
+    if (!bleState.lastGestureTs || Date.now() - bleState.lastGestureTs > 1000) return;
+    const name = bleState.lastGesture.trim().toLowerCase();
+    bumped = null;
+    // Next frame, so the same gesture twice restarts the animation.
+    const raf = requestAnimationFrame(() => (bumped = name));
+    const t = setTimeout(() => (bumped = null), 750);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  });
   let pollInterval: ReturnType<typeof setInterval> | null = null;
 
   function openGestureSheet(name: string) {
@@ -148,7 +222,7 @@
     setGestureInverted(next);
     if (bleState.connected) {
       await sendCommand(`ginv=${next ? 1 : 0}`);
-      showToast(next ? 'Inverted mount on' : 'Inverted mount off', 'info');
+      showToast(next ? 'Tilt reversed' : 'Tilt normal', 'info');
     }
   }
 
@@ -188,54 +262,57 @@
   }
 </script>
 
-<div class="space-y-4">
-  <!-- Clean 2x2 Gesture reaction cards (no double badge/blob clutter) -->
-  <section class="space-y-1.5">
-    <h2 class="type-label text-ink-muted px-1">Reactions</h2>
+<div class="space-y-6">
+  <!-- 2x2 gesture reaction tiles; a card bounces when Pipo reports its gesture -->
+  <section class="space-y-2.5">
+    <h2 class="type-section text-ink">Reactions</h2>
     <div class="grid grid-cols-2 gap-3">
-      {#each mappings as slot (slot.name)}
-        {@const supported = gestureSupported(slot.name)}
-        {@const badgeText = gestureBadge(slot.name)}
+      {#each mappings as slot, i (slot.name)}
         <button
           type="button"
-          disabled={!supported}
+          disabled={!gestureSupported(slot.name)}
           onclick={() => openGestureSheet(slot.name)}
-          class="pipo-pressable rounded-[22px] bg-card border border-edge/80 shadow-(--pipo-shadow) p-3.5 text-left flex flex-col justify-between gap-3 hover:border-ink/25 disabled:opacity-45 disabled:cursor-not-allowed"
+          in:rise={{ delay: stagger(i, 50) }}
+          class="pipo-pressable rounded-[24px] bg-card shadow-(--pipo-shadow) p-5 text-left flex flex-col justify-between gap-3 min-h-[150px] hover:bg-subtle disabled:opacity-45 disabled:cursor-not-allowed {bumped ===
+          slot.name
+            ? 'pipo-bump'
+            : ''}"
         >
           <div class="flex items-start justify-between gap-2 w-full">
-            <Blob
-              shape={(slot.index % 4) as 0 | 1 | 2 | 3}
-              color="var(--color-blossom)"
-              expression={slot.action || 'neutral'}
-              size={44}
-            />
-            <ChevronRight class="w-4 h-4 text-ink-muted/75 mt-1 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <PipoBot variant="screen" expression={slot.action || 'neutral'} blink={false} size={72} />
+            <ChevronRight class="w-4 h-4 text-ink-muted/75 mt-1 shrink-0" strokeWidth={2.2} aria-hidden="true" />
           </div>
 
           <div class="min-w-0 w-full space-y-0.5">
-            <div class="text-[15px] leading-5 font-semibold text-ink truncate">{slot.label}</div>
-            <div class="type-small truncate {slot.action ? 'text-ink font-medium' : 'text-ink-muted'}">
-              {#if badgeText}
-                {badgeText}
-              {:else if slot.action}
-                → {cap(slot.action)}
-              {:else}
-                Tap to assign
-              {/if}
-            </div>
+            <div class="text-[18px] leading-6 font-extrabold text-ink truncate">{slot.label}</div>
             <div class="text-[12px] leading-4 text-ink-muted truncate">{slot.description}</div>
+            <div class="pt-1.5">
+              <span
+                class="inline-flex max-w-full h-7 items-center px-2.5 rounded-full text-[12px] font-bold truncate transition-colors duration-300 {slot.action &&
+                !gestureBadge(slot.name)
+                  ? 'bg-blossom text-[#2B171B]'
+                  : 'bg-subtle text-ink-muted'}"
+              >
+                {#if gestureBadge(slot.name)}
+                  {gestureBadge(slot.name)}
+                {:else if slot.action}
+                  → {cap(slot.action)}
+                {:else}
+                  Tap to assign
+                {/if}
+              </span>
+            </div>
           </div>
         </button>
       {/each}
     </div>
   </section>
 
-  <!-- Primary detection toggles -->
   <SettingsGroup label="Detection">
-    <SettingsRow
-      title="React to gestures"
-      description="Pat, shake, swipe and pick up"
-    >
+    <SettingsRow title="React to gestures" description="Pat, shake, swipe and pick up" accent="blossom">
+      {#snippet leading()}
+        <Hand class="w-[18px] h-[18px]" strokeWidth={2.2} />
+      {/snippet}
       {#snippet trailing()}
         <Toggle
           checked={bleState.gestureMatching}
@@ -247,152 +324,188 @@
     </SettingsRow>
 
     <SettingsRow
-      title="Inverted mount"
-      description="Flip if mounted upside down"
+      title="Reverse tilt"
+      description="Only if Pipo looks up when you tilt it down"
+      accent="blossom"
     >
+      {#snippet leading()}
+        <FlipVertical class="w-[18px] h-[18px]" strokeWidth={2.2} />
+      {/snippet}
       {#snippet trailing()}
         <Toggle
           checked={bleState.gestureInverted}
           disabled={!bleState.connected}
-          label="Inverted mount"
+          label="Reverse tilt"
           onchange={toggleInverted}
         />
       {/snippet}
     </SettingsRow>
   </SettingsGroup>
 
-  <!-- Sensitivity tuning with collapsible Advanced thresholds -->
   <Card label="Sensitivity" class="space-y-4">
-    <SliderRow
-      label="Confidence"
-      description="Minimum match score before reacting"
-      valueText={`${bleState.gestureConfidence}%`}
-      color="blossom"
-      min={20}
-      max={95}
-      step={5}
-      disabled={!bleState.connected}
-      value={bleState.gestureConfidence}
-      oninput={(v) => setGestureConfidence(v)}
-      onchange={(v) => void sendCommand(`gcf=${v}`)}
-    />
-
-    <div class="pt-3 border-t border-edge/80">
-      <SliderRow
-        label="Reaction time"
-        valueText={`${(bleState.gestureReactionTime / 1000).toFixed(1)} s`}
-        color="blossom"
-        min={500}
-        max={5000}
-        step={250}
+    <div class="space-y-3">
+      <div>
+        <div class="type-body font-bold text-ink">How easily Pipo reacts</div>
+        <div class="type-small text-ink-muted">Eager reacts to lighter touches but may misfire.</div>
+      </div>
+      <SegmentedControl
+        label="How easily Pipo reacts"
+        accent="blossom"
+        value={bleState.gestureConfidence}
+        options={sensitivityOptions}
         disabled={!bleState.connected}
-        value={bleState.gestureReactionTime}
-        oninput={(v) => setGestureReactionTime(v)}
-        onchange={(v) => void sendCommand(`grt=${v}`)}
+        onchange={(v) => void setConfidence(Number(v))}
       />
     </div>
 
-    <div class="pt-3 border-t border-edge/80">
-      <SliderRow
-        label="Cooldown"
-        valueText={`${(bleState.gestureCooldown / 1000).toFixed(1)} s`}
-        color="blossom"
-        min={500}
-        max={5000}
-        step={250}
-        disabled={!bleState.connected}
-        value={bleState.gestureCooldown}
-        oninput={(v) => setGestureCooldown(v)}
-        onchange={(v) => void sendCommand(`gcd=${v}`)}
-      />
-    </div>
-
-    <div class="pt-2 border-t border-edge/80">
+    <div class="border-t border-edge/80">
       <button
         type="button"
         aria-expanded={advancedOpen}
         onclick={() => (advancedOpen = !advancedOpen)}
-        class="pipo-pressable w-full py-1.5 flex items-center justify-between gap-2 text-left"
+        class="pipo-pressable w-full pt-3.5 flex items-center justify-between gap-2 text-left"
       >
-        <span class="type-small font-medium text-ink">Advanced thresholds</span>
+        <span class="type-body font-bold text-ink">Fine-tune</span>
         <ChevronDown
-          class="w-4 h-4 text-ink-muted transition-transform {advancedOpen ? 'rotate-180' : ''}"
-          strokeWidth={1.75}
+          class="w-4 h-4 text-ink-muted transition-transform duration-300 {advancedOpen ? 'rotate-180' : ''}"
+          strokeWidth={2.2}
           aria-hidden="true"
         />
       </button>
 
       {#if advancedOpen}
-        <div class="pt-3 grid grid-cols-1 md:grid-cols-2 gap-4">
-          <SliderRow
-            label="Shake threshold"
-            valueText={String(bleState.gestureShakeThreshold)}
-            color="blossom"
-            min={50}
-            max={400}
-            step={10}
-            disabled={!bleState.connected}
-            value={bleState.gestureShakeThreshold}
-            oninput={(v) => setGestureShakeThreshold(v)}
-            onchange={(v) => void sendCommand(`gst=${v}`)}
-          />
-
-          <SliderRow
-            label="Pat threshold"
-            valueText={bleState.gesturePatThreshold.toFixed(2)}
-            color="blossom"
-            min={0.1}
-            max={1.0}
-            step={0.02}
-            disabled={!bleState.connected}
-            value={bleState.gesturePatThreshold}
-            oninput={(v) => setGesturePatThreshold(v)}
-            onchange={(v) => void sendCommand(`gpt=${v.toFixed(2)}`)}
-          />
-
-          <SliderRow
-            label="Swipe threshold"
-            valueText={bleState.gestureSwipeThreshold.toFixed(2)}
-            color="blossom"
-            min={0.1}
-            max={1.0}
-            step={0.02}
-            disabled={!bleState.connected}
-            value={bleState.gestureSwipeThreshold}
-            oninput={(v) => setGestureSwipeThreshold(v)}
-            onchange={(v) => void sendCommand(`gvt=${v.toFixed(2)}`)}
-          />
-
-          <SliderRow
-            label="Touch delta"
-            valueText={bleState.gestureTouchThreshold.toFixed(2)}
-            color="blossom"
-            min={0.02}
-            max={0.25}
-            step={0.01}
-            disabled={!bleState.connected}
-            value={bleState.gestureTouchThreshold}
-            oninput={(v) => setGestureTouchThreshold(v)}
-            onchange={(v) => void sendCommand(`gtt=${v.toFixed(2)}`)}
-          />
-
-          <div class="md:col-span-2">
+        <div transition:slide={{ duration: 320, easing: cubicOut }}>
+          <div class="pt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="md:col-span-2">
+              <SliderRow
+                label="Match confidence"
+                description="Minimum match score before reacting"
+                valueText={`${bleState.gestureConfidence}%`}
+                color="blossom"
+                min={20}
+                max={95}
+                step={5}
+                disabled={!bleState.connected}
+                value={bleState.gestureConfidence}
+                oninput={(v) => setGestureConfidence(v)}
+                onchange={(v) => void sendCommand(`gcf=${v}`)}
+              />
+            </div>
             <SliderRow
-              label="Pickup tilt"
-              valueText={`${bleState.gesturePickupTiltDeg}°`}
+              label="Shake threshold"
+              valueText={String(bleState.gestureShakeThreshold)}
               color="blossom"
-              min={15}
-              max={60}
-              step={5}
+              min={50}
+              max={400}
+              step={10}
               disabled={!bleState.connected}
-              value={bleState.gesturePickupTiltDeg}
-              oninput={(v) => setGesturePickupTiltDeg(v)}
-              onchange={(v) => void sendCommand(`gtd=${v}`)}
+              value={bleState.gestureShakeThreshold}
+              oninput={(v) => setGestureShakeThreshold(v)}
+              onchange={(v) => void sendCommand(`gst=${v}`)}
             />
+            <SliderRow
+              label="Pat threshold"
+              valueText={bleState.gesturePatThreshold.toFixed(2)}
+              color="blossom"
+              min={0.1}
+              max={1.0}
+              step={0.02}
+              disabled={!bleState.connected}
+              value={bleState.gesturePatThreshold}
+              oninput={(v) => setGesturePatThreshold(v)}
+              onchange={(v) => void sendCommand(`gpt=${v.toFixed(2)}`)}
+            />
+            <SliderRow
+              label="Swipe threshold"
+              valueText={bleState.gestureSwipeThreshold.toFixed(2)}
+              color="blossom"
+              min={0.1}
+              max={1.0}
+              step={0.02}
+              disabled={!bleState.connected}
+              value={bleState.gestureSwipeThreshold}
+              oninput={(v) => setGestureSwipeThreshold(v)}
+              onchange={(v) => void sendCommand(`gvt=${v.toFixed(2)}`)}
+            />
+            <SliderRow
+              label="Touch delta"
+              valueText={bleState.gestureTouchThreshold.toFixed(2)}
+              color="blossom"
+              min={0.02}
+              max={0.25}
+              step={0.01}
+              disabled={!bleState.connected}
+              value={bleState.gestureTouchThreshold}
+              oninput={(v) => setGestureTouchThreshold(v)}
+              onchange={(v) => void sendCommand(`gtt=${v.toFixed(2)}`)}
+            />
+            <div class="md:col-span-2">
+              <SliderRow
+                label="Pickup tilt"
+                valueText={`${bleState.gesturePickupTiltDeg}°`}
+                color="blossom"
+                min={15}
+                max={60}
+                step={5}
+                disabled={!bleState.connected}
+                value={bleState.gesturePickupTiltDeg}
+                oninput={(v) => setGesturePickupTiltDeg(v)}
+                onchange={(v) => void sendCommand(`gtd=${v}`)}
+              />
+            </div>
           </div>
         </div>
       {/if}
     </div>
+  </Card>
+
+  <Card label="Timing" class="space-y-5">
+    <div class="space-y-3">
+      <div>
+        <div class="type-body font-bold text-ink">Show reaction for</div>
+        <div class="type-small text-ink-muted">How long the reaction face stays up</div>
+      </div>
+      <SegmentedControl
+        label="Show reaction for"
+        accent="blossom"
+        size="sm"
+        value={bleState.gestureReactionTime}
+        options={showForOptions}
+        disabled={!bleState.connected}
+        onchange={(v) => void setShowFor(Number(v))}
+      />
+    </div>
+    <div class="space-y-3">
+      <div>
+        <div class="type-body font-bold text-ink">Rest between</div>
+        <div class="type-small text-ink-muted">Pause before Pipo reacts again</div>
+      </div>
+      <SegmentedControl
+        label="Rest between reactions"
+        accent="blossom"
+        size="sm"
+        value={bleState.gestureCooldown}
+        options={restOptions}
+        disabled={!bleState.connected}
+        onchange={(v) => void setRest(Number(v))}
+      />
+    </div>
+  </Card>
+
+  <Card label="Touch" class="space-y-3">
+    <div>
+      <div class="type-body font-bold text-ink">Hold to wake or sleep</div>
+      <div class="type-small text-ink-muted">How long to hold Pipo's head</div>
+    </div>
+    <SegmentedControl
+      label="Hold to wake or sleep"
+      accent="blossom"
+      size="sm"
+      value={bleState.settings.td}
+      options={holdOptions}
+      disabled={!bleState.connected}
+      onchange={(v) => void setHold(Number(v))}
+    />
   </Card>
 
   <ActivityList
@@ -412,25 +525,28 @@
   offlineNotice={!bleState.connected}
 >
   {#if activeSlot && activeMapping}
-    <Card label="Reaction expression">
-      <div class="flex flex-wrap gap-2">
-        <Chip
-          tone="blossom"
-          active={activeMapping.action === ''}
-          disabled={!bleState.connected}
-          onclick={() => assignReaction(activeMapping.name, '')}
-        >
-          None
-        </Chip>
-        {#each expressions as expr (expr)}
-          <Chip
-            tone="blossom"
-            active={activeMapping.action === expr}
+    <Card label="Reaction">
+      <div class="grid grid-cols-4 gap-2">
+        {#each ['', ...expressions] as expr (expr)}
+          <button
+            type="button"
+            aria-pressed={activeMapping.action === expr}
             disabled={!bleState.connected}
             onclick={() => assignReaction(activeMapping.name, expr)}
+            class="pipo-pressable flex flex-col items-center gap-1.5 rounded-[16px] p-1.5 pb-2 disabled:opacity-45 {activeMapping.action ===
+            expr
+              ? 'bg-plum text-plum-ink'
+              : 'bg-card text-ink hover:bg-edge/50'}"
           >
-            {cap(expr)}
-          </Chip>
+            {#if expr}
+              <PipoBot variant="screen" expression={expr} blink={false} class="w-full h-auto" />
+            {:else}
+              <span aria-hidden="true" class="grid w-full aspect-[132/70] place-items-center rounded-[10px] bg-[#0E1018] text-[#F6A8C6]/60 text-[11px] font-bold">
+                Off
+              </span>
+            {/if}
+            <span class="text-[11px] leading-4 font-bold truncate max-w-full">{expr ? cap(expr) : 'None'}</span>
+          </button>
         {/each}
       </div>
     </Card>

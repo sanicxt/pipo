@@ -39,7 +39,7 @@
         value = typeof value === 'number' ? Number(raw) : raw;
         onchange?.(raw);
       }}
-      class="w-full h-12 appearance-none rounded-[14px] border border-edge bg-card pl-3.5 pr-10 type-body text-ink focus:outline-2 focus:outline-ink disabled:opacity-45"
+      class="w-full h-12 appearance-none rounded-[16px] border border-edge bg-subtle pl-3.5 pr-10 type-body text-ink focus:outline-2 focus:outline-ink disabled:opacity-45"
     >
       {#each options as opt (opt.value)}
         <option value={String(opt.value)}>{opt.label}</option>
@@ -47,7 +47,7 @@
     </select>
     <ChevronDown
       class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted"
-      strokeWidth={1.5}
+      strokeWidth={2.2}
       aria-hidden="true"
     />
   </div>

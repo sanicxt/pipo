@@ -1,8 +1,5 @@
 <script lang="ts">
-  import Smile from 'lucide-svelte/icons/smile';
-  import Hand from 'lucide-svelte/icons/hand';
-  import Clock from 'lucide-svelte/icons/clock';
-  import SlidersHorizontal from 'lucide-svelte/icons/sliders-horizontal';
+  import TabIcon from './TabIcon.svelte';
   import type { TabId } from './TabBar.svelte';
 
   interface Props {
@@ -13,12 +10,20 @@
 
   let { activeTab = $bindable('face'), disabled = false, onchange }: Props = $props();
 
-  const tabs: Array<{ id: TabId; label: string; icon: typeof Smile; pill: string }> = [
-    { id: 'face', label: 'Face', icon: Smile, pill: 'bg-butter text-[#141210]' },
-    { id: 'moves', label: 'Moves', icon: Hand, pill: 'bg-blossom text-[#141210]' },
-    { id: 'clock', label: 'Clock', icon: Clock, pill: 'bg-mint text-[#141210]' },
-    { id: 'device', label: 'Device', icon: SlidersHorizontal, pill: 'bg-sky text-[#141210]' },
+  const tabs: Array<{ id: TabId; label: string }> = [
+    { id: 'face', label: 'Face' },
+    { id: 'moves', label: 'Moves' },
+    { id: 'clock', label: 'Clock' },
+    { id: 'device', label: 'Device' },
   ];
+
+  let index = $derived(tabs.findIndex((t) => t.id === activeTab));
+  let buttons: HTMLButtonElement[] = $state([]);
+  // The plum pill slides to the active tab; tabs differ in width, so measure them.
+  let pill = $derived.by(() => {
+    const el = buttons[index];
+    return el ? { x: el.offsetLeft, w: el.offsetWidth } : null;
+  });
 
   function select(id: TabId) {
     if (disabled) return;
@@ -30,22 +35,29 @@
 <div
   aria-label="Primary"
   role="tablist"
-  class="inline-flex items-center rounded-full bg-subtle p-1 gap-1 border border-edge/80"
+  class="relative inline-flex items-center rounded-full bg-card p-1.5 gap-1 shadow-(--pipo-shadow)"
 >
-  {#each tabs as tab (tab.id)}
-    {@const active = activeTab === tab.id}
-    {@const Icon = tab.icon}
+  {#if pill}
+    <span
+      aria-hidden="true"
+      class="absolute top-1.5 left-0 h-10 rounded-full bg-plum"
+      style="width: {pill.w}px; transform: translateX({pill.x}px); transition: transform 420ms var(--pipo-ease-spring), width 300ms var(--pipo-ease-out);"
+    ></span>
+  {/if}
+  {#each tabs as tab, i (tab.id)}
     <button
+      bind:this={buttons[i]}
       type="button"
       role="tab"
-      aria-selected={active}
+      aria-selected={activeTab === tab.id}
       {disabled}
       onclick={() => select(tab.id)}
-      class="pipo-pressable h-9 px-4 rounded-full inline-flex items-center gap-2 text-[14px] leading-5 font-medium transition-colors disabled:opacity-40 {active
-        ? `${tab.pill} font-semibold shadow-xs`
+      class="pipo-pressable relative z-10 h-10 px-4 rounded-full inline-flex items-center gap-2 text-[14px] leading-5 font-bold transition-colors duration-200 disabled:opacity-40 {activeTab ===
+      tab.id
+        ? 'text-plum-ink'
         : 'text-ink-muted hover:text-ink'}"
     >
-      <Icon class="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+      <TabIcon name={tab.id} active={activeTab === tab.id} class="h-[18px] w-[18px]" />
       <span>{tab.label}</span>
     </button>
   {/each}

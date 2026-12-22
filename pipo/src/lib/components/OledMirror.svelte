@@ -23,6 +23,8 @@
     wokeAt?: number;
     size?: 'full' | 'medium' | 'shrunk' | 'strip';
     stripLabel?: string;
+    // Frame the screen as the Pipo robot's head (pink pixels, gold head, ears).
+    bot?: boolean;
     onStripClick?: () => void;
     lastActionTrigger?: { cmd: string; ts: number } | null;
     lastGesture?: string;
@@ -46,6 +48,7 @@
     wokeAt = 0,
     size = 'full',
     stripLabel = '',
+    bot = false,
     onStripClick,
     lastActionTrigger = null,
     lastGesture = '',
@@ -58,6 +61,10 @@
   let canvas: HTMLCanvasElement | undefined = $state();
   let container: HTMLDivElement | undefined = $state();
   const engine = new PipoMirrorEngine();
+  const PIXEL_OLED = [247, 243, 239];
+  const PIXEL_BOT = [246, 168, 198];
+  const SCREEN_OLED = [0, 0, 0];
+  const SCREEN_BOT = [14, 16, 24];
 
   let wakeFade = 1;
   let lastActionSeen = 0;
@@ -267,19 +274,22 @@
       if (canvas && offCtx && imgData) {
         const buf = imgData.data;
         const data = engine.fb.data;
-        // Pixel #F7F3EF warm off-white on pure #000000 screen; dim outline when off
+        // Lit pixels are warm off-white like the OLED, or the mascot's pink in
+        // the robot frame; dim outline when off.
         const alpha = power ? Math.round(Math.max(0.15, wakeFade) * 255) : 52;
+        const [lr, lg, lb] = bot ? PIXEL_BOT : PIXEL_OLED;
+        const [br, bg, bb] = bot ? SCREEN_BOT : SCREEN_OLED;
         for (let i = 0; i < data.length; i++) {
           const idx = i * 4;
           if (data[i]) {
-            buf[idx] = 247;     // 0xF7
-            buf[idx + 1] = 243; // 0xF3
-            buf[idx + 2] = 239; // 0xEF
+            buf[idx] = lr;
+            buf[idx + 1] = lg;
+            buf[idx + 2] = lb;
             buf[idx + 3] = alpha;
           } else {
-            buf[idx] = 0;
-            buf[idx + 1] = 0;
-            buf[idx + 2] = 0;
+            buf[idx] = br;
+            buf[idx + 1] = bg;
+            buf[idx + 2] = bb;
             buf[idx + 3] = 255;
           }
         }
@@ -288,7 +298,7 @@
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.imageSmoothingEnabled = false;
-          ctx.fillStyle = '#000000';
+          ctx.fillStyle = bot ? '#0E1018' : '#000000';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(offscreen, 0, 0, canvas.width, canvas.height);
         }
@@ -307,9 +317,9 @@
     type="button"
     onclick={() => onStripClick?.()}
     aria-label="{stripLabel || 'Pipo face'} — open Face tab"
-    class="pipo-pressable relative w-full h-12 overflow-hidden rounded-[18px] bg-bezel px-2.5 flex items-center justify-between gap-3 text-left shadow-(--pipo-shadow)"
+    class="pipo-pressable relative w-full h-12 overflow-hidden rounded-full bg-plum px-2.5 flex items-center justify-between gap-3 text-left shadow-(--pipo-shadow)"
   >
-    <div class="h-8 aspect-[2/1] shrink-0 overflow-hidden rounded-[8px] bg-panel">
+    <div class="h-8 aspect-[2/1] shrink-0 overflow-hidden rounded-[10px] {bot ? 'bg-[#0E1018]' : 'bg-panel'} ml-1">
       <canvas
         bind:this={canvas}
         width={512}
@@ -318,11 +328,74 @@
         style="image-rendering: pixelated;"
       ></canvas>
     </div>
-    <span class="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-[#F7F3EF]">
+    <span class="min-w-0 flex-1 truncate text-[13px] leading-5 font-bold text-plum-ink">
       {stripLabel}
     </span>
-    <ChevronRight class="w-4 h-4 shrink-0 text-[#F7F3EF]/75" strokeWidth={1.75} aria-hidden="true" />
+    <ChevronRight class="w-4 h-4 shrink-0 text-plum-ink/75 mr-1" strokeWidth={2.2} aria-hidden="true" />
   </button>
+{:else if bot}
+  <!-- Pipo's head: ear discs tucked behind a gold cube, the live screen in its bezel. -->
+  <div class="relative px-9">
+    {#each ['left-0', 'right-0'] as side (side)}
+      <span
+        class="absolute {side} top-1/2 -translate-y-1/2 grid h-[72px] w-[72px] place-items-center rounded-full bg-[#D99D1E] shadow-[inset_0_-4px_0_#C48A14]"
+        aria-hidden="true"
+      >
+        <span class="h-10 w-10 rounded-full border-[3px] border-[#B57F0E] bg-[#EDB12E]"></span>
+      </span>
+    {/each}
+    <div class="relative rounded-[34px] bg-[#EDB12E] px-3.5 pt-3.5 pb-6 shadow-[inset_0_-7px_0_#C48A14,0_10px_24px_-8px_rgb(43_23_27/0.45)]">
+      <span class="absolute -top-1.5 left-1/2 h-3 w-14 -translate-x-1/2 rounded-full bg-[#C48A14]" aria-hidden="true"></span>
+      <div
+        bind:this={container}
+        role="img"
+        aria-label={ariaDescription}
+        onpointerdown={handlePointerDown}
+        onpointermove={handlePointerMove}
+        onpointerup={handlePointerUp}
+        onpointercancel={() => {
+          clearLongPress();
+          dragging = false;
+          localLook = null;
+        }}
+        class="relative overflow-hidden {bot ? 'rounded-[26px] bg-[#1B1C22]' : 'rounded-[20px] bg-bezel shadow-(--pipo-shadow)'} select-none touch-none transition-[padding] duration-150 {size === 'medium'
+          ? 'h-[120px] w-fit mx-auto p-2 flex items-center justify-center'
+          : size === 'shrunk'
+            ? 'h-[108px] w-fit mx-auto p-1.5 flex items-center justify-center'
+            : 'w-full p-2.5'}"
+      >
+        <div
+          class="relative overflow-hidden rounded-[12px] {bot ? 'bg-[#0E1018]' : 'bg-panel'} {size === 'medium' || size === 'shrunk'
+            ? 'h-full aspect-[2/1]'
+            : 'w-full aspect-[2/1]'}"
+        >
+          <canvas
+            bind:this={canvas}
+            width={512}
+            height={256}
+            class="block h-full w-full"
+            style="image-rendering: pixelated;"
+          ></canvas>
+
+          <!-- Hint of the 128x64 pixel grid. At phone sizes a cell is only ~2.5 px,
+               so anything stronger turns lit areas into a grey mesh. -->
+          <div
+            class="pointer-events-none absolute inset-0"
+            style="background-image: linear-gradient(to right, rgba(0,0,0,0.07) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.07) 1px, transparent 1px); background-size: calc(100% / 128) calc(100% / 64);"
+            aria-hidden="true"
+          ></div>
+        </div>
+
+        {#if showGestureBadge && lastGesture}
+          <div
+            class="pointer-events-none absolute top-4 right-4 rounded-full bg-blossom px-3 py-1 text-[#2B171B] text-[12px] leading-none font-medium capitalize"
+          >
+            {lastGesture}
+          </div>
+        {/if}
+      </div>
+    </div>
+  </div>
 {:else}
   <div
     bind:this={container}
@@ -355,17 +428,18 @@
         style="image-rendering: pixelated;"
       ></canvas>
 
-      <!-- Faint 128x64 pixel-grid overlay -->
+      <!-- Hint of the 128x64 pixel grid. At phone sizes a cell is only ~2.5 px,
+           so anything stronger turns lit areas into a grey mesh. -->
       <div
         class="pointer-events-none absolute inset-0"
-        style="background-image: linear-gradient(to right, rgba(0,0,0,0.2) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.2) 1px, transparent 1px); background-size: calc(100% / 128) calc(100% / 64);"
+        style="background-image: linear-gradient(to right, rgba(0,0,0,0.07) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.07) 1px, transparent 1px); background-size: calc(100% / 128) calc(100% / 64);"
         aria-hidden="true"
       ></div>
     </div>
 
     {#if showGestureBadge && lastGesture}
       <div
-        class="pointer-events-none absolute top-4 right-4 rounded-full bg-blossom px-3 py-1 text-[#141210] text-[12px] leading-none font-medium capitalize"
+        class="pointer-events-none absolute top-4 right-4 rounded-full bg-blossom px-3 py-1 text-[#2B171B] text-[12px] leading-none font-medium capitalize"
       >
         {lastGesture}
       </div>

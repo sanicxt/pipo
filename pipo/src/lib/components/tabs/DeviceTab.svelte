@@ -6,11 +6,9 @@
   import Bell from 'lucide-svelte/icons/bell';
   import Bluetooth from 'lucide-svelte/icons/bluetooth';
   import Wifi from 'lucide-svelte/icons/wifi';
-  import Download from 'lucide-svelte/icons/download';
   import CheckCircle2 from 'lucide-svelte/icons/check-circle-2';
   import MinusCircle from 'lucide-svelte/icons/minus-circle';
   import AlertCircle from 'lucide-svelte/icons/alert-circle';
-  import BatteryCharging from 'lucide-svelte/icons/battery-charging';
   import OledMirror from '$lib/components/OledMirror.svelte';
   import Card from '$lib/components/ui/Card.svelte';
   import SettingsGroup from '$lib/components/ui/SettingsGroup.svelte';
@@ -23,7 +21,7 @@
   import PillButton from '$lib/components/ui/PillButton.svelte';
   import Sheet from '$lib/components/ui/Sheet.svelte';
   import StatusBanner from '$lib/components/ui/StatusBanner.svelte';
-  import Blob from '$lib/components/Blob.svelte';
+  import PipoBot from '$lib/components/PipoBot.svelte';
   import OtaSheet from '$lib/components/OtaSheet.svelte';
   import {
     bleState,
@@ -38,7 +36,6 @@
     setSettingsGs,
     setSettingsOs,
     setSettingsSs,
-    setSettingsTd,
     setSettingsTr,
     setSettingsDp,
     setSettingsEe,
@@ -247,13 +244,6 @@
 
   let boardProps = $derived(bleState.hardware.props);
 
-  let batterySummary = $derived.by(() => {
-    if (!bleState.connected) return 'Disconnected';
-    if (!bleState.battery.on) return 'USB powered';
-    if (bleState.battery.pct < 0) return 'No cell detected';
-    return `${bleState.battery.pct}% · ${(bleState.battery.mv / 1000).toFixed(2)} V`;
-  });
-
   async function refreshBattery() {
     if (!bleState.connected) return;
     await sendCommand('bat');
@@ -276,7 +266,54 @@
   }
 </script>
 
-<div class="space-y-4">
+<div class="space-y-6">
+  <!-- Bento: the two things people check most -->
+  <div class="grid grid-cols-2 gap-3">
+    <div class="rounded-[24px] bg-card shadow-(--pipo-shadow) p-5 flex flex-col justify-between min-h-[160px]">
+      <div class="relative pr-9">
+        <button
+          type="button"
+          onclick={() => void refreshBattery()}
+          disabled={!bleState.connected}
+          aria-label="Refresh battery"
+          title="Refresh battery"
+          class="pipo-pressable absolute -top-1 -right-1 h-9 w-9 grid place-items-center rounded-full bg-subtle text-ink disabled:opacity-40"
+        >
+          <RefreshCw size={16} strokeWidth={2.4} />
+        </button>
+        <div class="type-body font-extrabold text-ink">Battery</div>
+        <div class="type-small text-ink-muted">
+          {bleState.connected && bleState.battery.on && bleState.battery.pct >= 0
+            ? `${(bleState.battery.mv / 1000).toFixed(2)} V`
+            : bleState.connected && !bleState.battery.on
+              ? 'Runs on USB'
+              : 'Not connected'}
+        </div>
+      </div>
+      <span
+          class="type-display {bleState.connected && bleState.battery.pct >= 0 && bleState.battery.pct < 25
+            ? 'text-err'
+            : 'text-mint-strong'}"
+        >
+          {bleState.connected && bleState.battery.on && bleState.battery.pct >= 0
+            ? `${bleState.battery.pct}%`
+            : '—'}
+        </span>
+    </div>
+
+    <div class="rounded-[24px] bg-plum text-plum-ink shadow-(--pipo-shadow-lg) p-5 flex flex-col justify-between min-h-[160px]">
+      <div>
+        <div class="type-body font-extrabold">Firmware</div>
+        <div class="type-small text-plum-ink/65">
+          {bleState.connected ? 'Update over Bluetooth' : 'Connect first'}
+        </div>
+      </div>
+      <PillButton arrow={false} fullWidth disabled={!bleState.connected} onclick={() => (otaOpen = true)}>
+        Update
+      </PillButton>
+    </div>
+  </div>
+
   <!-- Group 1: Face and display -->
   <SettingsGroup label={bleState.connected ? 'Face and display' : 'Face and display · Last known'}>
     <SettingsRow
@@ -289,13 +326,13 @@
       onclick={() => (eyeSheetOpen = true)}
     >
       {#snippet leading()}
-        <Eye class="w-[18px] h-[18px]" strokeWidth={1.75} />
+        <Eye class="w-[18px] h-[18px]" strokeWidth={2.2} />
       {/snippet}
     </SettingsRow>
 
     <SettingsRow
       title="Display"
-      description="Brightness, orientation and panel test"
+      description="Brightness and panel test"
       value={`${Math.round((bleState.settings.ct / 255) * 100)}%`}
       numeric
       muted={!bleState.connected}
@@ -303,7 +340,7 @@
       onclick={() => (displaySheetOpen = true)}
     >
       {#snippet leading()}
-        <Monitor class="w-[18px] h-[18px]" strokeWidth={1.75} />
+        <Monitor class="w-[18px] h-[18px]" strokeWidth={2.2} />
       {/snippet}
     </SettingsRow>
 
@@ -313,9 +350,8 @@
         ? 'Allow Android notification access'
         : 'Forward phone alerts to Pipo'}
       value={notifState.enabled
-        ? `${(bleState.settings.nd / 1000).toFixed(0)} s`
+        ? `Show ${(bleState.settings.nd / 1000).toFixed(0)} s`
         : 'Off'}
-      numeric={notifState.enabled}
       muted={!bleState.connected && !notifState.enabled}
       accent="sky"
       onclick={() => {
@@ -324,7 +360,7 @@
       }}
     >
       {#snippet leading()}
-        <Bell class="w-[18px] h-[18px]" strokeWidth={1.75} />
+        <Bell class="w-[18px] h-[18px]" strokeWidth={2.2} />
       {/snippet}
     </SettingsRow>
   </SettingsGroup>
@@ -333,14 +369,14 @@
   <SettingsGroup label={bleState.connected ? 'Connection and power' : 'Connection and power · Last known'}>
     <SettingsRow
       title="Bluetooth and power"
-      description="Device name, touch hold and awake window"
+      description="Device name and awake window"
       value={bleState.bleDeviceName || bleState.connectedDevice?.name || 'Pipo'}
       muted={!bleState.connected}
       accent="sky"
       onclick={() => (powerSheetOpen = true)}
     >
       {#snippet leading()}
-        <Bluetooth class="w-[18px] h-[18px]" strokeWidth={1.75} />
+        <Bluetooth class="w-[18px] h-[18px]" strokeWidth={2.2} />
       {/snippet}
     </SettingsRow>
 
@@ -353,22 +389,7 @@
       onclick={() => (wifiSheetOpen = true)}
     >
       {#snippet leading()}
-        <Wifi class="w-[18px] h-[18px]" strokeWidth={1.75} />
-      {/snippet}
-    </SettingsRow>
-  </SettingsGroup>
-
-  <!-- Group 3: System -->
-  <SettingsGroup label="System">
-    <SettingsRow
-      title="Firmware update"
-      description={bleState.connected ? 'Flash .bin build over Bluetooth' : 'Connect to Pipo first'}
-      accent="sky"
-      disabled={!bleState.connected}
-      onclick={() => (otaOpen = true)}
-    >
-      {#snippet leading()}
-        <Download class="w-[18px] h-[18px]" strokeWidth={1.75} />
+        <Wifi class="w-[18px] h-[18px]" strokeWidth={2.2} />
       {/snippet}
     </SettingsRow>
   </SettingsGroup>
@@ -378,31 +399,17 @@
     {#if !bleState.connected}
       <p class="type-small text-ink-muted">Connect to Pipo to check its hardware and battery.</p>
     {:else}
-      <div class="flex items-center justify-between gap-3 rounded-[16px] bg-subtle/80 border border-edge/80 px-3.5 py-2.5">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <BatteryCharging class="w-4 h-4 text-mint-strong shrink-0" strokeWidth={2} aria-hidden="true" />
-          <span class="type-small font-medium text-ink">Battery</span>
-          <span class="type-small text-ink-muted truncate">{batterySummary}</span>
-        </div>
-        <button
-          type="button"
-          onclick={() => void refreshBattery()}
-          class="pipo-pressable type-small font-medium text-ink-muted hover:text-ink shrink-0"
-        >
-          Refresh
-        </button>
-      </div>
-
-      <div class="flex flex-wrap gap-2">
+      <div class="grid grid-cols-3 gap-2">
         {#each hwItems as item (item.key)}
           {@const st = hwStatus(bleState.hardware[item.key])}
           <span
-            class="h-8 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 border {st.kind ===
+            title="{item.label}: {st.label}"
+            class="h-9 px-2.5 rounded-full text-[12px] font-bold inline-flex items-center justify-center gap-1.5 min-w-0 {st.kind ===
             'ok'
-              ? 'bg-sky-soft text-ink border-sky/40'
+              ? 'bg-subtle text-ink'
               : st.kind === 'missing'
-                ? 'bg-subtle text-ink-muted border-edge'
-                : 'bg-butter-soft text-ink border-butter/70'}"
+                ? 'bg-subtle text-ink-muted'
+                : 'bg-butter-soft text-ink'}"
           >
             {#if st.kind === 'ok'}
               <CheckCircle2 class="w-3.5 h-3.5 text-mint-strong shrink-0" strokeWidth={2} aria-hidden="true" />
@@ -411,8 +418,8 @@
             {:else}
               <AlertCircle class="w-3.5 h-3.5 text-err shrink-0" strokeWidth={2} aria-hidden="true" />
             {/if}
-            <span>{item.label}</span>
-            <span class="opacity-70">{st.label}</span>
+            <span class="truncate">{item.label}</span>
+            <span class="sr-only">{st.label}</span>
           </span>
         {/each}
       </div>
@@ -461,7 +468,7 @@
         </div>
         <p class="text-[12px] leading-4 text-ink-muted">Made for your desk buddy</p>
       </div>
-      <Blob shape={2} color="var(--color-sky)" expression={bleState.currentExpression} size={52} />
+      <PipoBot variant="head" expression={bleState.currentExpression} size={60} />
     </div>
   </Card>
 </div>
@@ -721,7 +728,7 @@
     </div>
   </Card>
 
-  <Card label="Brightness and orientation" class="space-y-4">
+  <Card label="Brightness" class="space-y-4">
     <SliderRow
       label="Brightness"
       valueText={`${Math.round((bleState.settings.ct / 255) * 100)}%`}
@@ -734,19 +741,6 @@
       oninput={(v) => setSettingsCt(v)}
       onchange={(v) => void sendCommand(`display:contrast=${v}`)}
     />
-
-    <div class="pt-3 border-t border-edge/80 flex items-center justify-between gap-4">
-      <div>
-        <div class="type-body font-medium text-ink">Lock screen orientation</div>
-        <div class="type-small text-ink-muted">Keep face upright when tilted</div>
-      </div>
-      <Toggle
-        checked={bleState.gestureInverted}
-        disabled={!bleState.connected}
-        label="Lock screen orientation"
-        onchange={(v) => void sendCommand(`ginv=${v ? 1 : 0}`)}
-      />
-    </div>
 
     <PillButton
       variant="secondary"
@@ -784,22 +778,8 @@
     </PillButton>
   </Card>
 
-  <Card label="Power and touch" class="space-y-4">
-    <SliderRow
-      label="Touch hold delay"
-      description="How long to hold the touch button to wake or sleep"
-      valueText={`${(bleState.settings.td / 1000).toFixed(1)} s`}
-      color="sky"
-      min={500}
-      max={10000}
-      step={250}
-      disabled={!bleState.connected}
-      value={bleState.settings.td}
-      oninput={(v) => setSettingsTd(v)}
-      onchange={(v) => void sendCommand(`set:td=${v}`)}
-    />
-
-    <div class="pt-3 border-t border-edge/80">
+  <Card label="Power" class="space-y-4">
+    <div>
       <SliderRow
         label="BLE awake window"
         valueText={bleState.bleWindowMs === 0 ? 'Always on' : `${Math.round(bleState.bleWindowMs / 1000)} s`}
@@ -851,7 +831,7 @@
         disabled={!bleState.connected || wifiScanning}
         onclick={scanWifi}
       >
-        <RefreshCw class="w-4 h-4 {wifiScanning ? 'animate-spin' : ''}" strokeWidth={1.75} aria-hidden="true" />
+        <RefreshCw class="w-4 h-4 {wifiScanning ? 'animate-spin' : ''}" strokeWidth={2.2} aria-hidden="true" />
         <span>{wifiScanning ? 'Scanning…' : 'Scan'}</span>
       </PillButton>
     </div>
@@ -864,7 +844,7 @@
             active={selectedSsid === ap.ssid}
             onclick={() => (selectedSsid = ap.ssid)}
           >
-            <Wifi class="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <Wifi class="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
             <span>{ap.ssid}</span>
           </Chip>
         {/each}
@@ -898,9 +878,9 @@
         class="pipo-pressable h-12 w-12 shrink-0 rounded-[14px] border border-edge bg-card flex items-center justify-center text-ink-muted disabled:opacity-45"
       >
         {#if showPass}
-          <EyeOff class="w-4 h-4" strokeWidth={1.75} />
+          <EyeOff class="w-4 h-4" strokeWidth={2.2} />
         {:else}
-          <Eye class="w-4 h-4" strokeWidth={1.75} />
+          <Eye class="w-4 h-4" strokeWidth={2.2} />
         {/if}
       </button>
     </div>
