@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"Pipo"</string>
+    <string name="main_activity_title">"Pipo"</string>
+    <string name="notif_listener_label">"Pipo notifications"</string>
+</resources>
