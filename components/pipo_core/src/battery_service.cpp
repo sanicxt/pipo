@@ -100,29 +100,16 @@ int BatteryService::remaining_minutes() const {
     return static_cast<int>((learn_.cycle_budget_s - learn_.active_s) / 60U);
 }
 
-int BatteryService::health_percent() const {
-    if (unit_ == nullptr) return -1;
-    // Standard single-cell LiPo ages to ~80% around 500 full cycles.
-    const int loss = (static_cast<int>(learn_.total_cycles) * 20) / 500;
-    return std::max(0, 100 - loss);
-}
-
 void BatteryService::commit_cycle_if_valid(int end_mv) {
     if (cycle_committed_) return;
+    // Stop recalibrating after kMaxLearnCycles to avoid continuous drift and extra flash wear.
+    if (learn_.cycles >= kMaxLearnCycles) return;
     if (learn_.peak_mv < 3950) return;
     if ((learn_.peak_mv - end_mv) < kMinCycleDropMv) return;
     if (learn_.active_s < kMinCycleSeconds) return;
 
-    if (learn_.total_cycles < 65535) ++learn_.total_cycles;
     cycle_committed_ = true;
     learning_dirty_ = true;
-
-    // Stop recalibrating after kMaxLearnCycles to avoid continuous drift and extra wear.
-    if (learn_.cycles >= kMaxLearnCycles) {
-        ESP_LOGI(kTag, "battery cycle #%u recorded (calibration locked, health=%d%%)",
-                 static_cast<unsigned>(learn_.total_cycles), health_percent());
-        return;
-    }
 
     if (learn_.cycle_budget_s == 0 || learn_.cycles == 0) {
         learn_.cycle_budget_s = learn_.active_s;

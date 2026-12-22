@@ -447,7 +447,7 @@ class MockBleTransport implements BleTransport {
           sec: clockSeconds,
           fmt: this.mockState.clockFmt,
         },
-        battery: { on: 1, mv: 3990, pct: 87, health: 98, cycles: 42, cal: 1 },
+        battery: { on: 1, mv: 3990, pct: 87 },
         hardware: {
           display: 0,
           gyro: 0,

@@ -49,7 +49,6 @@ class BatteryService {
         uint16_t last_mv = 0;         // Last saved cell voltage (detects charging while off).
         uint16_t learned_max_mv = 4180;
         uint16_t learned_min_mv = 3350;
-        uint16_t total_cycles = 0;    // Lifetime discharge cycles (drives wear estimate).
         uint8_t cycles = 0;           // Calibration cycles learned (locked at kMaxLearnCycles).
         uint8_t flags = 0;            // bit0: cycle tracking active.
     };
@@ -62,8 +61,6 @@ class BatteryService {
     // Called right before deep sleep so elapsed awake time is not lost.
     void prepare_sleep(uint32_t now_ms);
     int remaining_minutes() const;
-    int health_percent() const;
-    int total_cycles() const { return learn_.total_cycles; }
     bool learning_locked() const { return learn_.cycles >= kMaxLearnCycles; }
 
     static int percent_from_mv(int mv);

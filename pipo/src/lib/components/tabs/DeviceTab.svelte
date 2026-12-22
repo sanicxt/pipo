@@ -254,35 +254,6 @@
     return `${bleState.battery.pct}% · ${(bleState.battery.mv / 1000).toFixed(2)} V`;
   });
 
-  let batteryWear = $derived.by(() => {
-    if (!bleState.connected || !bleState.battery.on || bleState.battery.health < 0) return null;
-    const h = bleState.battery.health;
-    const c = bleState.battery.cycles;
-    const badge =
-      bleState.battery.cal === 0
-        ? 'Learning'
-        : h >= 80
-          ? 'Good'
-          : h >= 60
-            ? 'Fair'
-            : 'Worn';
-    const badgeClass =
-      bleState.battery.cal === 0
-        ? 'bg-butter-soft text-ink border-butter/70'
-        : h >= 80
-          ? 'bg-mint-soft text-ink border-mint/60'
-          : h >= 60
-            ? 'bg-butter-soft text-ink border-butter/70'
-            : 'bg-err-soft text-err border-err/25';
-    return {
-      health: h,
-      cycles: c,
-      summary: `${h}% health · ${c} ${c === 1 ? 'cycle' : 'cycles'}`,
-      badge,
-      badgeClass,
-    };
-  });
-
   async function refreshBattery() {
     if (!bleState.connected) return;
     await sendCommand('bat');
@@ -407,34 +378,19 @@
     {#if !bleState.connected}
       <p class="type-small text-ink-muted">Connect to Pipo to check its hardware and battery.</p>
     {:else}
-      <div class="rounded-[16px] bg-subtle/80 border border-edge/80 px-3.5 py-2.5 space-y-2">
-        <div class="flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <BatteryCharging class="w-4 h-4 text-mint-strong shrink-0" strokeWidth={2} aria-hidden="true" />
-            <span class="type-small font-medium text-ink">Battery</span>
-            <span class="type-small text-ink-muted truncate">{batterySummary}</span>
-          </div>
-          <button
-            type="button"
-            onclick={() => void refreshBattery()}
-            class="pipo-pressable type-small font-medium text-ink-muted hover:text-ink shrink-0"
-          >
-            Refresh
-          </button>
+      <div class="flex items-center justify-between gap-3 rounded-[16px] bg-subtle/80 border border-edge/80 px-3.5 py-2.5">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <BatteryCharging class="w-4 h-4 text-mint-strong shrink-0" strokeWidth={2} aria-hidden="true" />
+          <span class="type-small font-medium text-ink">Battery</span>
+          <span class="type-small text-ink-muted truncate">{batterySummary}</span>
         </div>
-
-        {#if batteryWear}
-          <div class="pt-2 border-t border-edge/70 flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <span class="type-small text-ink-muted">{batteryWear.summary}</span>
-            </div>
-            <span
-              class="h-6 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center border shrink-0 {batteryWear.badgeClass}"
-            >
-              {batteryWear.badge}
-            </span>
-          </div>
-        {/if}
+        <button
+          type="button"
+          onclick={() => void refreshBattery()}
+          class="pipo-pressable type-small font-medium text-ink-muted hover:text-ink shrink-0"
+        >
+          Refresh
+        </button>
       </div>
 
       <div class="flex flex-wrap gap-2">

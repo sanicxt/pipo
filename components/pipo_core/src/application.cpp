@@ -76,7 +76,6 @@ void Application::enter_sleep(uint32_t now_ms) {
     preferences_.putUInt("bl_last", ls.last_mv);
     preferences_.putUInt("bl_max", ls.learned_max_mv);
     preferences_.putUInt("bl_min", ls.learned_min_mv);
-    preferences_.putUInt("bl_tot", ls.total_cycles);
     preferences_.putUInt("bl_cnt", ls.cycles);
     preferences_.putUInt("bl_flg", ls.flags);
   }
@@ -376,7 +375,6 @@ esp_err_t Application::start() {
     ls.last_mv = static_cast<uint16_t>(preferences_.getUInt("bl_last", 0));
     ls.learned_max_mv = static_cast<uint16_t>(preferences_.getUInt("bl_max", 4180));
     ls.learned_min_mv = static_cast<uint16_t>(preferences_.getUInt("bl_min", 3350));
-    ls.total_cycles = static_cast<uint16_t>(preferences_.getUInt("bl_tot", 0));
     ls.cycles = static_cast<uint8_t>(preferences_.getUInt("bl_cnt", 0));
     ls.flags = static_cast<uint8_t>(preferences_.getUInt("bl_flg", 0));
     battery_.load_learning(ls);
@@ -652,7 +650,6 @@ void Application::tick() {
     preferences_.putUInt("bl_last", ls.last_mv);
     preferences_.putUInt("bl_max", ls.learned_max_mv);
     preferences_.putUInt("bl_min", ls.learned_min_mv);
-    preferences_.putUInt("bl_tot", ls.total_cycles);
     preferences_.putUInt("bl_cnt", ls.cycles);
     preferences_.putUInt("bl_flg", ls.flags);
   }
