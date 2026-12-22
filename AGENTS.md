@@ -53,9 +53,13 @@ bun run tauri dev      # desktop; bun run tauri android build --apk for Android
 
 - `bun install` can rewrite `pipo/bun.lock`; do not commit that unless
   dependencies changed on purpose.
-- CI (`.github/workflows/deploy.yml`) runs `bun run check`, deploys the site
-  from `main`, builds the firmware with ESP-IDF v6.1.1, and builds the
-  Android APK on `v*` tags.
+- CI (`.github/workflows/deploy.yml`): every push to `main` runs `bun run
+  check`, deploys the site, builds the firmware (ESP-IDF v6.1.1) and the
+  Android APK (in `mobiledevops/android-sdk-image`), then tags the commit and
+  publishes a GitHub Release with the APK and firmware. The version is the
+  latest `vX.Y.Z` tag plus one patch, or `pipo/package.json` if that is
+  higher, so bump `package.json` for a minor or major release. Pushing a
+  `v*` tag by hand builds and releases that version.
 
 ## Face simulator (`tools/face_sim/`)
 
