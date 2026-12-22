@@ -1,0 +1,1136 @@
+/* Pipo design tokens. Light by default; .dark on the root view swaps them. */
+.pipo-root {
+  /* "Pipo Rounded" is M PLUS Rounded 1c registered by the Android host under a
+     name the CSS minifier leaves alone (it escapes the "1c"). */
+  font-family: 'Pipo Rounded', 'M PLUS Rounded 1c';
+  --paper: #f1e8d9;
+  --card: #fffdf9;
+  --subtle: #f4ece0;
+  --ink: #2b171b;
+  --muted: #76625d;
+  --edge: #eadfcd;
+  --track: #e8dcca;
+  --plum: #3f2129;
+  --plum-ink: #fbf4ec;
+  --plum-muted: rgba(251, 244, 236, 0.65);
+  --lime: #d4f24c;
+  --lime-ink: #1e2605;
+  --tangerine: #ff8a3d;
+  --butter: #ffc46b;
+  --butter-soft: #ffedd3;
+  --blossom: #cdb9f6;
+  --blossom-soft: #eee6fd;
+  --mint: #bce5c9;
+  --mint-soft: #e1f3e6;
+  --mint-strong: #1f8a5b;
+  --sky: #b5d4fa;
+  --sky-soft: #e3effd;
+  --accent-butter: #e9862a;
+  --accent-blossom: #8a66e0;
+  --accent-mint: #1f8a5b;
+  --accent-sky: #3f86da;
+  --err: #c8373c;
+  --err-soft: #fbe7e6;
+  --shadow: 0 6px 18px rgba(63, 33, 41, 0.07);
+  --shadow-lg: 0 10px 32px rgba(63, 33, 41, 0.16);
+
+  width: 100%;
+  height: 100%;
+  background-color: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.pipo-root.dark {
+  --paper: #170e11;
+  --card: #24181c;
+  --subtle: #2f2226;
+  --ink: #fbf4ec;
+  --muted: #b9a6a0;
+  --edge: rgba(251, 244, 236, 0.09);
+  --track: #3e2e33;
+  --plum: #4a2833;
+  --butter-soft: rgba(255, 196, 107, 0.16);
+  --blossom-soft: rgba(205, 185, 246, 0.16);
+  --mint-soft: rgba(188, 229, 201, 0.14);
+  --sky-soft: rgba(181, 212, 250, 0.15);
+  --accent-butter: #ffc46b;
+  --accent-blossom: #cdb9f6;
+  --accent-mint: #8fd8a8;
+  --accent-sky: #9cc6fa;
+  --err: #ff7a7e;
+  --err-soft: rgba(255, 122, 126, 0.14);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- layout helpers ---------- */
+.row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.center {
+  justify-content: center;
+  align-items: center;
+}
+.between {
+  justify-content: space-between;
+}
+
+/* ---------- type ---------- */
+.t-display {
+  font-size: 44px;
+  line-height: 48px;
+  font-weight: 800;
+  font-family: 'Pipo Rounded Heavy', 'M PLUS Rounded 1c';
+  letter-spacing: -1.2px;
+}
+.t-hero {
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 800;
+  font-family: 'Pipo Rounded Heavy', 'M PLUS Rounded 1c';
+  letter-spacing: -0.7px;
+}
+.t-title {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 800;
+  font-family: 'Pipo Rounded Heavy', 'M PLUS Rounded 1c';
+  letter-spacing: -0.3px;
+}
+.t-section {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 800;
+  font-family: 'Pipo Rounded Heavy', 'M PLUS Rounded 1c';
+  letter-spacing: -0.2px;
+}
+.t-body {
+  font-size: 15px;
+  line-height: 22px;
+}
+.t-small {
+  font-size: 13px;
+  line-height: 19px;
+}
+.t-label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 700;
+  font-family: 'Pipo Rounded Bold', 'M PLUS Rounded 1c';
+}
+.t-tiny {
+  font-size: 12px;
+  line-height: 16px;
+}
+.t-num-xl {
+  font-size: 60px;
+  line-height: 64px;
+  font-weight: 700;
+  font-family: 'Pipo Rounded Bold', 'M PLUS Rounded 1c';
+  letter-spacing: -2px;
+}
+.ink {
+  color: var(--ink);
+}
+.muted {
+  color: var(--muted);
+}
+.plum-ink {
+  color: var(--plum-ink);
+}
+.plum-muted {
+  color: var(--plum-muted);
+}
+
+.on-light {
+  color: #2b171b;
+}
+.lime-ink {
+  color: var(--lime-ink);
+}
+.err {
+  color: var(--err);
+}
+
+.bold {
+  font-weight: 700;
+  font-family: 'Pipo Rounded Bold', 'M PLUS Rounded 1c';
+}
+.heavy {
+  font-weight: 800;
+  font-family: 'Pipo Rounded Heavy', 'M PLUS Rounded 1c';
+}
+.t-center {
+  text-align: center;
+}
+
+/* ---------- surfaces ---------- */
+.card {
+  background-color: var(--card);
+  border-radius: 28px;
+  padding: 20px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+}
+.card.plum {
+  background-color: var(--plum);
+  box-shadow: var(--shadow-lg);
+}
+.card.flat {
+  box-shadow: none;
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  margin-top: 24px;
+}
+.section-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  margin-bottom: 10px;
+  min-height: 24px;
+}
+
+/* ---------- press feedback ---------- */
+.pressable {
+  transition: transform 320ms cubic-bezier(0.34, 1.4, 0.5, 1), opacity 180ms ease,
+    background-color 180ms ease;
+}
+.pressable:active {
+  transform: scale(0.96);
+  transition: transform 90ms ease-out;
+}
+.disabled {
+  opacity: 0.45;
+}
+
+/* ---------- pill buttons ---------- */
+.pill {
+  height: 52px;
+  border-radius: 26px;
+  padding: 0 22px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--lime);
+}
+.pill-text {
+  font-size: 16px;
+  font-weight: 800;
+  font-family: 'Pipo Rounded Heavy', 'M PLUS Rounded 1c';
+  color: var(--lime-ink);
+}
+.pill.secondary {
+  background-color: var(--card);
+}
+.pill.secondary .pill-text {
+  color: var(--ink);
+}
+.pill.light {
+  background-color: #fffdf9;
+}
+.pill.light .pill-text {
+  color: #2b171b;
+}
+.pill.subtle {
+  background-color: var(--subtle);
+}
+.pill.subtle .pill-text {
+  color: var(--ink);
+}
+.pill.danger {
+  background-color: var(--err-soft);
+}
+.pill.danger .pill-text {
+  color: var(--err);
+}
+.pill.sm {
+  height: 40px;
+  border-radius: 20px;
+  padding: 0 16px;
+}
+.pill.sm .pill-text {
+  font-size: 14px;
+}
+
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  background-color: var(--card);
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------- chips / badges ---------- */
+.badge {
+  height: 40px;
+  border-radius: 20px;
+  padding: 0 12px;
+  background-color: var(--card);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+/* ---------- settings rows ---------- */
+.group {
+  background-color: var(--card);
+  border-radius: 28px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.srow {
+  min-height: 64px;
+  padding: 10px 20px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.srow-divider {
+  height: 1px;
+  margin-left: 72px;
+  background-color: var(--edge);
+}
+.srow-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  margin-right: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tone-butter {
+  background-color: var(--butter-soft);
+}
+.tone-blossom {
+  background-color: var(--blossom-soft);
+}
+.tone-mint {
+  background-color: var(--mint-soft);
+}
+.tone-sky {
+  background-color: var(--sky-soft);
+}
+.tone-plum {
+  background-color: var(--subtle);
+}
+.tone-err {
+  background-color: var(--err-soft);
+}
+
+/* ---------- toggle ---------- */
+.toggle {
+  width: 52px;
+  height: 32px;
+  border-radius: 16px;
+  background-color: var(--track);
+  padding: 3px;
+  transition: background-color 200ms ease;
+}
+.toggle.on {
+  background-color: var(--mint-strong);
+}
+.toggle-knob {
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+  background-color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transform: translateX(0px);
+  transition: transform 260ms cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+.toggle.on .toggle-knob {
+  transform: translateX(20px);
+}
+
+/* ---------- segmented control ---------- */
+.seg {
+  display: flex;
+  flex-direction: row;
+  background-color: var(--subtle);
+  border-radius: 18px;
+  padding: 4px;
+}
+.seg-item {
+  flex: 1;
+  height: 38px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 200ms ease;
+}
+.seg-item.active {
+  background-color: var(--card);
+  box-shadow: 0 2px 6px rgba(63, 33, 41, 0.12);
+}
+.seg-text {
+  font-size: 14px;
+  font-weight: 700;
+  font-family: 'Pipo Rounded Bold', 'M PLUS Rounded 1c';
+  color: var(--muted);
+}
+.seg-item.active .seg-text {
+  color: var(--ink);
+}
+
+/* ---------- slider (lynx-ui primitives) ---------- */
+.slider-root {
+  height: 32px;
+  display: flex;
+  justify-content: center;
+}
+.slider-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background-color: var(--track);
+}
+.slider-indicator {
+  /* lynx-ui stretches the fill's wrapper over the 32px root, not the track. */
+  margin-top: 12px;
+  height: 8px;
+  border-radius: 4px;
+}
+.slider-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  background-color: var(--ink);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+/* ---------- tiles ---------- */
+.tile {
+  border-radius: 20px;
+  padding: 10px;
+  background-color: var(--card);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.tile.active {
+  background-color: var(--plum);
+}
+.grid {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin: -5px;
+}
+.cell {
+  padding: 5px;
+}
+
+/* ---------- banner ---------- */
+.banner {
+  border-radius: 18px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.banner.error {
+  background-color: var(--err-soft);
+}
+.banner.info {
+  background-color: rgba(251, 244, 236, 0.12);
+}
+.banner.info-light {
+  background-color: var(--sky-soft);
+}
+
+/* ---------- tab bar ---------- */
+.tabbar-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+}
+.tabbar {
+  border-radius: 32px;
+  background-color: var(--card);
+  padding: 6px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  box-shadow: var(--shadow-lg);
+}
+.tab {
+  height: 48px;
+  min-width: 48px;
+  border-radius: 24px;
+  padding: 0 13px;
+  margin: 0 2px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 220ms ease;
+}
+.tab.active {
+  background-color: var(--plum);
+  padding: 0 16px 0 14px;
+}
+.tab-label {
+  font-size: 14px;
+  font-weight: 700;
+  font-family: 'Pipo Rounded Bold', 'M PLUS Rounded 1c';
+  color: var(--plum-ink);
+  margin-left: 8px;
+}
+
+/* ---------- shell ---------- */
+.header {
+  background-color: var(--paper);
+}
+.header-row {
+  height: 72px;
+  padding: 0 20px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.strip-slot {
+  padding: 4px 20px 8px 20px;
+}
+.main-scroll {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---------- wide screens (web on desktop and tablets) ---------- */
+.header-row-wide {
+  width: 100%;
+  max-width: 1180px;
+  align-self: center;
+  padding: 0 24px;
+}
+.topnav {
+  border-radius: 28px;
+  background-color: var(--card);
+  padding: 5px;
+  margin: 0 16px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  box-shadow: var(--shadow);
+}
+.topnav-tab {
+  height: 40px;
+  border-radius: 20px;
+  padding: 0 14px;
+}
+.topnav-tab.active {
+  padding: 0 14px;
+}
+.tab-label-off {
+  color: var(--muted);
+}
+.wide-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 1180px;
+  align-self: center;
+  padding: 16px 24px 0 24px;
+  display: flex;
+  flex-direction: row;
+}
+.wide-side {
+  width: 400px;
+  flex-shrink: 0;
+  margin-right: 40px;
+}
+.wide-main {
+  flex: 1;
+  min-width: 0;
+  max-width: 680px;
+}
+.toast-wrap-wide {
+  justify-content: flex-end;
+  padding-right: 24px;
+}
+/* Sheets become centred dialogs. */
+.sheet-wide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sheet-wide .sheet-panel-wrap {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: 520px;
+  max-height: 85%;
+  animation: dialog-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sheet-wide .sheet-panel {
+  border-radius: 32px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.sheet-wide.sheet-closing .sheet-panel-wrap {
+  animation: dialog-out 180ms ease-in both;
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+}
+@keyframes dialog-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* ---------- sheet ---------- */
+.sheet-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+}
+.sheet-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(23, 14, 17, 0.45);
+  animation: fade-in 220ms ease-out both;
+}
+/* The wrap runs the open/close animation; the panel inside takes the drag
+   transform, which an animation holding its end state would override. */
+.sheet-panel-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 88%;
+  display: flex;
+  flex-direction: column;
+  animation: sheet-up 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sheet-panel {
+  flex-shrink: 1;
+  min-height: 0;
+  background-color: var(--paper);
+  border-top-left-radius: 32px;
+  border-top-right-radius: 32px;
+  display: flex;
+  flex-direction: column;
+}
+.sheet-grab {
+  flex-shrink: 0;
+  padding-bottom: 4px;
+}
+.sheet-closing .sheet-backdrop {
+  animation: fade-out 200ms ease-in both;
+}
+.sheet-closing .sheet-panel-wrap {
+  animation: sheet-down 220ms ease-in both;
+}
+.sheet-head {
+  padding: 10px 20px 14px 24px;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  border-bottom: 1px solid var(--edge);
+}
+.sheet-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  margin-left: 16px;
+  flex-shrink: 0;
+  background-color: var(--subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sheet-handle {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background-color: var(--track);
+  margin-top: 10px;
+  align-self: center;
+  flex-shrink: 0;
+}
+
+/* ---------- toast ---------- */
+.toast-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+}
+.toast {
+  border-radius: 999px;
+  padding: 10px 16px;
+  background-color: var(--ink);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  animation: pop-in 260ms cubic-bezier(0.34, 1.4, 0.5, 1) both;
+}
+.toast-error {
+  background-color: var(--err-soft);
+  border: 1px solid var(--err);
+}
+.toast-text {
+  color: var(--paper);
+}
+.toast-error .toast-text {
+  color: var(--err);
+}
+
+/* ---------- motion ---------- */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0%);
+  }
+}
+@keyframes sheet-down {
+  from {
+    transform: translateY(0%);
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes bump {
+  0% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.05);
+  }
+  60% {
+    transform: scale(0.98);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.rise {
+  animation: rise 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.tab-in {
+  animation: rise 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.bump {
+  animation: bump 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------- live mirror: Pipo's head ---------- */
+.bot-hero {
+  position: relative;
+  padding: 0 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.bot-ear {
+  position: absolute;
+  top: 50%;
+  width: 68px;
+  height: 72px;
+  margin-top: -34px;
+}
+.bot-ear-lip,
+.bot-ear-face {
+  position: absolute;
+  left: 0;
+  width: 68px;
+  height: 68px;
+  border-radius: 34px;
+}
+.bot-ear-lip {
+  top: 4px;
+  background-color: #c48a14;
+}
+.bot-ear-face {
+  top: 0;
+  background-color: #d99d1e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bot-ear-inner {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+  border-width: 3px;
+  border-color: #b57f0e;
+  background-color: #edb12e;
+}
+.bot-head {
+  position: relative;
+  border-radius: 34px;
+  background-color: #c48a14;
+  padding-bottom: 7px;
+  box-shadow: 0 10px 24px rgba(43, 23, 27, 0.35);
+}
+.bot-head-face {
+  border-radius: 34px;
+  background-color: #edb12e;
+  padding: 14px 14px 18px 14px;
+}
+.bot-button {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 56px;
+  height: 12px;
+  margin-left: -28px;
+  border-radius: 6px;
+  background-color: #c48a14;
+}
+.bot-bezel {
+  position: relative;
+  border-radius: 26px;
+  background-color: #1b1c22;
+  padding: 10px;
+}
+.bot-screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2;
+  border-radius: 12px;
+  overflow: hidden;
+  background-color: #0e1018;
+}
+.bot-touch {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+}
+.bot-badge {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  border-radius: 12px;
+  padding: 4px 12px;
+  background-color: var(--blossom);
+  animation: pop-in 260ms cubic-bezier(0.34, 1.4, 0.5, 1) both;
+}
+
+/* ---------- compact mirror strip ---------- */
+.mirror-strip {
+  height: 48px;
+  border-radius: 24px;
+  background-color: var(--plum);
+  padding: 0 10px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  box-shadow: var(--shadow);
+}
+.mirror-strip-screen {
+  height: 32px;
+  width: 64px;
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: #0e1018;
+  margin-left: 4px;
+}
+
+/* ---------- chips ---------- */
+.chip {
+  height: 34px;
+  border-radius: 17px;
+  padding: 0 14px;
+  margin-right: 8px;
+  background-color: var(--card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.chip.active {
+  background-color: var(--butter);
+}
+.chip-text {
+  font-size: 13px;
+  font-weight: 700;
+  font-family: 'Pipo Rounded Bold', 'M PLUS Rounded 1c';
+  color: var(--ink);
+}
+.chip.active .chip-text {
+  color: #2b171b;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+}
+.action-dot {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  background-color: var(--butter);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mouth-tile {
+  border-radius: 16px;
+  padding: 10px 0;
+  background-color: var(--subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.mouth-tile.active {
+  background-color: var(--plum);
+}
+.butter-card {
+  background-color: var(--butter);
+  box-shadow: none;
+}
+.sig-bar {
+  width: 3px;
+  border-radius: 2px;
+  margin-left: 2px;
+}
+.mini-pill {
+  border-radius: 16px;
+  padding: 6px 14px;
+  background-color: var(--butter);
+}
+.reaction-card {
+  border-radius: 24px;
+  background-color: var(--card);
+  box-shadow: var(--shadow);
+  padding: 18px;
+  min-height: 150px;
+  display: flex;
+  flex-direction: column;
+}
+.reaction-tag {
+  align-self: flex-start;
+  height: 28px;
+  border-radius: 14px;
+  padding: 0 10px;
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+}
+.fine-tune {
+  border-top-width: 1px;
+  border-color: var(--edge);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.spin {
+  transition: transform 300ms ease;
+}
+.none-face {
+  width: 100%;
+  aspect-ratio: 1.885;
+  border-radius: 10px;
+  background-color: #0e1018;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.progress {
+  height: 8px;
+  border-radius: 4px;
+  background-color: var(--track);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 8px;
+  border-radius: 4px;
+  transition: width 150ms linear;
+}
+.field {
+  height: 50px;
+  border-radius: 16px;
+  background-color: var(--subtle);
+  padding: 0 8px 0 16px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.field-input {
+  flex: 1;
+  height: 50px;
+  font-size: 16px;
+  color: var(--ink);
+  caret-color: var(--ink);
+}
+.bento {
+  border-radius: 24px;
+  padding: 20px;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.hw-pill {
+  height: 36px;
+  border-radius: 12px;
+  padding: 0 10px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.kv {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.rule {
+  border-top-width: 1px;
+  border-color: var(--edge);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.sheet-host,
+.sheet-slot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+}
+
+/* Lynx on Android resolves var() in stylesheets but not in inline styles,
+   so token colours chosen at runtime go through these classes. They sit at the
+   end of the file so they win over component defaults like .badge. */
+.bg-card {
+  background-color: var(--card);
+  box-shadow: var(--shadow);
+}
+.bg-plum {
+  background-color: var(--plum);
+  box-shadow: var(--shadow-lg);
+}
+.bg-subtle {
+  background-color: var(--subtle);
+}
+.bg-lime {
+  background-color: var(--lime);
+}
+.bg-butter {
+  background-color: var(--butter);
+}
+.bg-butter-soft {
+  background-color: var(--butter-soft);
+}
+.bg-mint-soft {
+  background-color: var(--mint-soft);
+}
+.bg-blossom {
+  background-color: var(--blossom);
+}
+.bg-sky {
+  background-color: var(--sky);
+}
+.bg-err {
+  background-color: var(--err);
+}
+.bg-mint-strong {
+  background-color: var(--mint-strong);
+}
+
+/* Raw device readouts (gesture tuning). */
+.mono {
+  font-family: monospace;
+}
+
+/* text-maxline alone reserves one line on Android but still draws the rest
+   over whatever sits below; clip it with an ellipsis instead. */
+.one-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

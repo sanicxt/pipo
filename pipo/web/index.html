@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#F1E8D9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#170E11" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content="Pipo companion: control your desk robot over Bluetooth." />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="favicon.png" type="image/png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Pipo" />
+    <title>Pipo</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #f1e8d9;
+        overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: #170e11;
+        }
+      }
+      /* The app lays itself out for the viewport: phone column below 768px,
+         header nav and two columns above. */
+      lynx-view {
+        display: block;
+        width: 100%;
+        height: 100dvh;
+        font-family: 'M PLUS Rounded 1c', ui-rounded, system-ui, sans-serif;
+      }
+    </style>
+  </head>
+  <body></body>
+</html>
