@@ -776,6 +776,18 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
         }
         return "notify: unknown type (use msg, call, or cal)";
     }
+    if (cmd == "sleep" || cmd == "sleep:now") {
+        if (!power_.can_deep_sleep()) {
+            return "sleep:unavailable";
+        }
+        if (sleep_cb_) sleep_cb_();
+        return "sleep:ok";
+    }
+    if (starts_with(cmd, "sleep:timer=")) {
+        const int value = std::max(0, std::min(120, std::atoi(cmd.substr(12).c_str())));
+        preferences_.putUInt("sleep_timer", static_cast<uint32_t>(value));
+        return "sleep:timer=" + itos(value);
+    }
     if (cmd == "restart" || cmd == "reboot") { esp_restart(); return "Restarting..."; }
     if (cmd == "music") { buzzer_.play_melody(); return "Playing: Ode to Joy (Beethoven)"; }
     if (cmd == "hw:status") return hw_json();

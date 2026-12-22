@@ -36,6 +36,7 @@ public:
 private:
   void open_ble_window(uint32_t now_ms, bool start_advertising);
   void enter_sleep(uint32_t now_ms);
+  void reset_sleep_timer(uint32_t now_ms);
   void run_queued_commands(uint32_t now_ms);
 
   BoardConfig config_{};
@@ -69,6 +70,8 @@ private:
   // Settings the loop watches are re-read from NVS only after BLE commands
   // ran (the only way they change), not on every 33 ms tick.
   bool settings_dirty_ = true;
+  bool sleep_requested_ = false;
+  uint32_t sleep_requested_at_ms_ = 0;
   uint32_t ble_win_setting_ms_ = 0;
   uint32_t sleep_timer_setting_ = 0;
   uint32_t sleep_timer_deadline_ms_ = 0;

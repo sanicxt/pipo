@@ -54,6 +54,11 @@ void Application::open_ble_window(uint32_t now_ms, bool start_advertising) {
   }
 }
 
+void Application::reset_sleep_timer(uint32_t now_ms) {
+  sleep_timer_deadline_ms_ =
+      sleep_timer_minutes_ > 0 ? now_ms + sleep_timer_minutes_ * 60000U : 0;
+}
+
 void Application::enter_sleep(uint32_t now_ms) {
   if (!power_.can_deep_sleep()) {
     // Checked before the sleep animation so the face and BLE stay up.
@@ -61,6 +66,7 @@ void Application::enter_sleep(uint32_t now_ms) {
     sleep_timer_deadline_ms_ = 0;  // don't retry every frame
     return;
   }
+  sleep_requested_ = false;
   if (display_ && eyes_) {
     bool was_shuffle = shuffle_.enabled();
     if (was_shuffle) shuffle_.set_enabled(false);
@@ -88,6 +94,7 @@ void Application::enter_sleep(uint32_t now_ms) {
     display_->set_contrast(contrast);
     if (was_shuffle) shuffle_.set_enabled(true);
     eyes_->reset_emotions();
+    reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
   } else if (display_) {
     display_->clear();
     display_->send_buffer();
@@ -545,14 +552,10 @@ esp_err_t Application::start() {
                  preferences_.getUInt("clk_sec", 0));
   was_clock_enabled_ = clock_.enabled();
 
+  // Sync both fields so the first tick does not overwrite the NVS value with 0.
   sleep_timer_minutes_ = preferences_.getUInt("sleep_timer", 0);
-  if (sleep_timer_minutes_ > 0) {
-    sleep_timer_deadline_ms_ =
-        static_cast<uint32_t>(esp_timer_get_time() / 1000ULL) +
-        sleep_timer_minutes_ * 60000U;
-  } else {
-    sleep_timer_deadline_ms_ = 0;
-  }
+  sleep_timer_setting_ = sleep_timer_minutes_;
+  reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
 
   commands_ = std::make_unique<CommandRouter>(preferences_, config_.display,
                                                *display_, *eyes_, gesture_,
@@ -564,6 +567,10 @@ esp_err_t Application::start() {
   commands_->set_buzzer_callback([this](bool on) {
       if (on) buzzer_.play_toggle_on();
       else buzzer_.play_toggle_off();
+  });
+  commands_->set_sleep_callback([this]() {
+      sleep_requested_ = true;
+      sleep_requested_at_ms_ = static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
   });
 
   power_.set_sleep_prepare_callback([this]() {
@@ -597,6 +604,10 @@ void Application::run_queued_commands(uint32_t now_ms) {
   for (const std::string &cmd : batch) {
     const std::string response = commands_->handle(cmd, now_ms);
     if (!response.empty()) ble_.notify_status(response);
+    // Count interactive BLE commands as user activity for battery-saver auto-sleep.
+    if (cmd != "s:" && cmd != "bat" && cmd != "bat:" && cmd != "gcal:status") {
+      reset_sleep_timer(now_ms);
+    }
   }
 }
 
@@ -677,15 +688,23 @@ void Application::tick() {
   const uint32_t sleep_timer = sleep_timer_setting_;
   if (sleep_timer != sleep_timer_minutes_) {
     sleep_timer_minutes_ = sleep_timer;
-    sleep_timer_deadline_ms_ =
-        sleep_timer > 0 ? now_ms + sleep_timer * 60000U : 0;
+    reset_sleep_timer(now_ms);
   }
-  if (sleep_timer_deadline_ms_ != 0 && now_ms >= sleep_timer_deadline_ms_) {
+  if (sleep_requested_ && !ota_active &&
+      static_cast<int32_t>(now_ms - sleep_requested_at_ms_) >= 150) {
+    enter_sleep(now_ms);
+    return;
+  }
+  if (sleep_timer_deadline_ms_ != 0 &&
+      static_cast<int32_t>(now_ms - sleep_timer_deadline_ms_) >= 0) {
     enter_sleep(now_ms);
     return;
   }
 
   ButtonEvent btn = power_.poll(now_ms);
+  if (btn != ButtonEvent::kNone) {
+    reset_sleep_timer(now_ms);
+  }
   if (btn == ButtonEvent::kShortPress) {
     if (now_ms - last_short_press_ms_ < kDoubleTapThresholdMs) {
       // Double tap detected

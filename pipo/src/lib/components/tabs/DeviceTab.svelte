@@ -142,6 +142,7 @@
   let nameInitialized = false;
   let deviceNameSaving = $state(false);
   let rebooting = $state(false);
+  let sleeping = $state(false);
 
   $effect(() => {
     if (bleState.connected && !nameInitialized) {
@@ -166,6 +167,22 @@
     bleState.bleDeviceName = deviceName.trim();
     deviceNameSaving = false;
     showToast('Device name saved');
+  }
+
+  async function sleepDevice() {
+    if (!bleState.connected || sleeping) return;
+    sleeping = true;
+    try {
+      await sendCommand('sleep:now');
+      await new Promise((r) => setTimeout(r, 120));
+      if (bleState.lastStatus === 'sleep:unavailable') {
+        showToast('Deep sleep is unavailable on this board', 'error');
+      } else {
+        showToast('Pipo is going to sleep', 'info');
+      }
+    } finally {
+      sleeping = false;
+    }
   }
 
   async function rebootDevice() {
@@ -796,6 +813,15 @@
         onchange={(v) => void sendCommand(`ble:win=${v}`)}
       />
     </div>
+
+    <PillButton
+      variant="secondary"
+      fullWidth
+      disabled={!bleState.connected || sleeping || (boardProps !== null && (boardProps.touch_pin < 0 || boardProps.power_rail_pin < 0))}
+      onclick={sleepDevice}
+    >
+      {sleeping ? 'Putting Pipo to sleep…' : 'Sleep now'}
+    </PillButton>
 
     <PillButton
       variant="danger"

@@ -40,6 +40,7 @@ class CommandRouter {
     void set_battery(BatteryService* battery) { battery_ = battery; }
     void set_runtime_config(const BoardConfig* config) { runtime_config_ = config; }
     void set_buzzer_callback(std::function<void(bool)> cb) { buzzer_cb_ = std::move(cb); }
+    void set_sleep_callback(std::function<void()> cb) { sleep_cb_ = std::move(cb); }
     uint32_t notif_duration_ms() const { return notif_duration_ms_; }
 
   private:
@@ -71,6 +72,7 @@ class CommandRouter {
     const BoardConfig* runtime_config_ = nullptr;
     uint32_t notif_duration_ms_ = 5000;
     std::function<void(bool)> buzzer_cb_;
+    std::function<void()> sleep_cb_;
 };
 
 }  // namespace pipo

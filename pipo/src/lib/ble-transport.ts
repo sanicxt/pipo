@@ -603,6 +603,28 @@ class MockBleTransport implements BleTransport {
       return;
     }
 
+    if (cmd.startsWith('set:st=')) {
+      const val = parseInt(cmd.slice(7), 10);
+      if (!Number.isNaN(val)) this.mockState.st = Math.max(0, Math.min(120, val));
+      return;
+    }
+
+    if (cmd.startsWith('sleep:timer=')) {
+      const val = parseInt(cmd.slice(12), 10);
+      if (!Number.isNaN(val)) this.mockState.st = Math.max(0, Math.min(120, val));
+      return;
+    }
+
+    if (cmd === 'sleep' || cmd === 'sleep:now') {
+      setTimeout(() => {
+        this.emitText(BLE_CONFIG.STATUS_CHAR_UUID, 'sleep:ok');
+        setTimeout(() => {
+          void this.disconnect();
+        }, 180);
+      }, 40);
+      return;
+    }
+
     if (cmd.startsWith('set:wm=')) {
       const val = parseInt(cmd.slice(7), 10);
       if (val === 0 || val === 1) this.mockState.wm = val;

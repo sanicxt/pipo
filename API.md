@@ -107,6 +107,8 @@ fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device
 ## Touch / Power
 
 - `tw:` -> touch wake status
+- `sleep` / `sleep:now` -> enters deep sleep immediately (returns `sleep:ok`, or `sleep:unavailable` if the board lacks a touch wake pin or power rail)
+- `sleep:timer=<0-120>` (or `set:st=<0-120>`) -> battery-saver auto-sleep inactivity timer in minutes (`0` = off; persisted in NVS)
 
 ## Shuffle
 
