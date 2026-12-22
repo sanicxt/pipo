@@ -141,7 +141,11 @@ export function App() {
   };
 
   const deviceName = s.connectedDevice?.name || s.bleDeviceName || 'Pipo';
-  const title = tab === 'face' || wide ? greeting(hour) : TAB_TITLES[tab];
+  const issue = ready ? (getHostInfo()?.bluetoothIssue ?? '') : '';
+  // No Bluetooth in this browser (Firefox, Safari, or flags off): nothing
+  // past the connect card can work, so show only that card, without tabs.
+  const noBle = issue !== '';
+  const title = tab === 'face' || wide || noBle ? greeting(hour) : TAB_TITLES[tab];
   const subtitle = s.otaRunning
     ? `Updating ${deviceName}…`
     : s.connected
@@ -152,7 +156,6 @@ export function App() {
   const batteryPct = s.connected && s.battery.on && s.battery.pct >= 0 ? s.battery.pct : null;
   const usb = s.connected && s.hardware.props?.battery === 0;
   const moodName = s.clockEnabled ? 'sleepy' : s.currentExpression;
-  const issue = ready ? (getHostInfo()?.bluetoothIssue ?? '') : '';
 
   const mirror = (variant: 'bot' | 'strip') => (
     <OledMirror
@@ -243,8 +246,8 @@ export function App() {
             </text>
           </view>
         </view>
-        {wide ? <TopNav active={tab} disabled={s.otaRunning} onChange={setTab} /> : null}
-        {wide ? (
+        {wide && !noBle ? <TopNav active={tab} disabled={s.otaRunning} onChange={setTab} /> : null}
+        {noBle ? null : wide ? (
           <view className="row grow" style={{ justifyContent: 'flex-end', flexBasis: '0px' }}>
             {headerActions}
           </view>
@@ -371,8 +374,8 @@ export function App() {
       <LayoutContext.Provider value={layout}>
         <view className={`pipo-root ${dark ? 'dark' : ''}`}>
           {header}
-          {!s.connected && tab === 'face' ? disconnectedFace : wide ? wideBody : phoneBody}
-          {wide ? null : <TabBar active={tab} disabled={s.otaRunning} bottom={insets.bottom} onChange={setTab} />}
+          {noBle || (!s.connected && tab === 'face') ? disconnectedFace : wide ? wideBody : phoneBody}
+          {wide || noBle ? null : <TabBar active={tab} disabled={s.otaRunning} bottom={insets.bottom} onChange={setTab} />}
           <ScanSheet open={scanOpen} onClose={() => setScanOpen(false)} />
           <ExpressionPicker open={pickerOpen} onClose={() => setPickerOpen(false)} />
           <SheetHost />
