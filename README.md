@@ -184,7 +184,7 @@ tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/
 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) builds and deploys automatically on `main`, `v*` tags, and manual dispatch:
 
 - **`web-build` / `deploy-web`** (`main`, `workflow_dispatch`) — Installs `pipo/` dependencies with Bun, runs `bun run check`, builds the static site with `BASE_PATH=/<repo> bun run build:pages`, and deploys `pipo/build` to GitHub Pages.
-- **`firmware-build`** (`main`, `v*` tags, `workflow_dispatch`) — Builds the ESP32-C3 firmware with `espressif/esp-idf-ci-action@v1` (ESP-IDF `v6.0`) and archives `bootloader.bin`, `partition-table.bin`, and app `.bin` artifacts.
+- **`firmware-build`** (`main`, `v*` tags, `workflow_dispatch`) — Builds the ESP32-C3 firmware with `espressif/esp-idf-ci-action@v1` (ESP-IDF `release-v6.2`) and archives `bootloader.bin`, `partition-table.bin`, and app `.bin` artifacts.
 - **`android-build`** (`v*` tags, `workflow_dispatch`) — Builds an **`aarch64` APK**. Produces a signed release APK when `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets are set, otherwise falls back to an installable debug-signed APK.
 
 ---

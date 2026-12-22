@@ -74,7 +74,7 @@ jobs:
       - name: Build with ESP-IDF
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v6.0
+          esp_idf_version: release-v6.2
           target: esp32c3
           path: '.'
 
