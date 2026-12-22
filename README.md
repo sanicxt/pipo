@@ -189,6 +189,7 @@ tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/
 - **`flatpak-build`** — Packages **`pipo-x86_64.flatpak`** and **`pipo-aarch64.flatpak`** (`org.gnome.Platform//48`, with BlueZ D-Bus permissions) using the compiled binaries from `linux-build`.
 - **`windows-build`** — Builds **`.msi`** and **NSIS `.exe`** installers for **`x64`** and **NSIS `.exe`** for **`arm64`** on standard `windows-latest` runners.
 - **`macos-build`** — Builds **`.dmg`** installers for **Apple Silicon (`arm64`)** and **Intel (`x64`)** on standard `macos-latest` runners (with CoreBluetooth `Info.plist` permissions).
+- **`android-build`** — Builds an **`aarch64` APK**. Automatically produces a signed release APK when `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets are set, otherwise falls back to an installable debug-signed APK.
 - **`firmware-build`** — Builds the ESP32-C3 firmware with `espressif/esp-idf-ci-action@v1` (ESP-IDF `v6.0`) and archives `bootloader.bin`, `partition-table.bin`, and app `.bin` artifacts.
 
 ---
