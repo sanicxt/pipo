@@ -25,3 +25,6 @@ __pycache__/
 .worktrees/
 .omo/*
 .cache
+
+# Written by CI with the release version; local builds use git describe.
+/version.txt
