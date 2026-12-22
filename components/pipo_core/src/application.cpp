@@ -67,6 +67,18 @@ void Application::enter_sleep(uint32_t now_ms) {
     return;
   }
   sleep_requested_ = false;
+  battery_.prepare_sleep(now_ms);
+  if (battery_.consume_learning_dirty()) {
+    const auto& ls = battery_.learning_state();
+    preferences_.putUInt("bl_act", ls.active_s);
+    preferences_.putUInt("bl_cyc_s", ls.cycle_budget_s);
+    preferences_.putUInt("bl_pk", ls.peak_mv);
+    preferences_.putUInt("bl_last", ls.last_mv);
+    preferences_.putUInt("bl_max", ls.learned_max_mv);
+    preferences_.putUInt("bl_min", ls.learned_min_mv);
+    preferences_.putUInt("bl_cnt", ls.cycles);
+    preferences_.putUInt("bl_flg", ls.flags);
+  }
   if (display_ && eyes_) {
     bool was_shuffle = shuffle_.enabled();
     if (was_shuffle) shuffle_.set_enabled(false);
@@ -355,6 +367,18 @@ esp_err_t Application::start() {
   battery_.set_show_on_clock(config_.show_battery_on_clock);
   battery_.set_calibration(preferences_.getFloat("bat_gain", 1.0f),
                            preferences_.getFloat("bat_off", 0.0f));
+  {
+    BatteryService::LearningState ls;
+    ls.active_s = preferences_.getUInt("bl_act", 0);
+    ls.cycle_budget_s = preferences_.getUInt("bl_cyc_s", 0);
+    ls.peak_mv = static_cast<uint16_t>(preferences_.getUInt("bl_pk", 0));
+    ls.last_mv = static_cast<uint16_t>(preferences_.getUInt("bl_last", 0));
+    ls.learned_max_mv = static_cast<uint16_t>(preferences_.getUInt("bl_max", 4180));
+    ls.learned_min_mv = static_cast<uint16_t>(preferences_.getUInt("bl_min", 3350));
+    ls.cycles = static_cast<uint8_t>(preferences_.getUInt("bl_cnt", 0));
+    ls.flags = static_cast<uint8_t>(preferences_.getUInt("bl_flg", 0));
+    battery_.load_learning(ls);
+  }
   // After the rail settles, so the first reading is not taken on a sagging supply.
   if (config_.has_battery_gauge &&
       battery_.begin(config_.battery_adc_pin, config_.battery_divider_ratio)) {
@@ -618,6 +642,17 @@ void Application::tick() {
   ble_.poll();
   run_queued_commands(now_ms);
   battery_.poll(now_ms);
+  if (battery_.consume_learning_dirty()) {
+    const auto& ls = battery_.learning_state();
+    preferences_.putUInt("bl_act", ls.active_s);
+    preferences_.putUInt("bl_cyc_s", ls.cycle_budget_s);
+    preferences_.putUInt("bl_pk", ls.peak_mv);
+    preferences_.putUInt("bl_last", ls.last_mv);
+    preferences_.putUInt("bl_max", ls.learned_max_mv);
+    preferences_.putUInt("bl_min", ls.learned_min_mv);
+    preferences_.putUInt("bl_cnt", ls.cycles);
+    preferences_.putUInt("bl_flg", ls.flags);
+  }
   const bool ota_active = ble_.ota().in_progress() || ble_.ota().reboot_pending() || ble_.ota().error_pending();
   if (settings_dirty_) {
     settings_dirty_ = false;
