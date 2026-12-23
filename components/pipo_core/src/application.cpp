@@ -27,6 +27,10 @@ constexpr uint32_t kOtaUiFrameMs = 33;
 constexpr uint32_t kBleWindowMinMs = 20000;
 constexpr uint32_t kBleWindowDefaultMs = 60000;
 constexpr uint32_t kTouchDetectWindowMs = 5000;
+// Resting cell voltage below which WiFi is skipped (see set_power_check).
+constexpr int kWifiMinBatteryMv = 3500;
+// Resting cell voltage above which a brownout reset is treated as a one-off.
+constexpr int kHealthyBatteryMv = 3700;
 
 bool conflicts_with_display_i2c(int pin, const DisplayPanel &display) {
   return pin == display.sda_pin || pin == display.scl_pin;
@@ -422,6 +426,32 @@ esp_err_t Application::start() {
   }
   hw_.display = display_ok ? HwState::kPresent : HwState::kProbeFailed;
 
+  // A brownout on a battery means the cell couldn't feed the radio. Booting
+  // straight back into BLE (RF calibration, then advertising) browns out
+  // again and loops until the cell is flat, so say so and sleep; a touch
+  // wakes Pipo for another try. A gauge that reads a healthy cell means the
+  // dip was a one-off, so boot normally then.
+  if (config_.has_battery && esp_reset_reason() == ESP_RST_BROWNOUT && power_.can_deep_sleep()) {
+    const int mv = battery_.enabled() ? battery_.millivolts() : 0;
+    if (mv == 0 || mv < kHealthyBatteryMv) {
+      ESP_LOGW(kTag, "brownout reset on battery (%d mV): sleeping until touched", mv);
+      if (display_ok) {
+        display_->clear();
+        display_->set_font_small();
+        const char* l1 = "low power";
+        const char* l2 = "charge me, then tap";
+        display_->draw_text((display_->width() - display_->text_width(l1)) / 2, 28, l1);
+        display_->draw_text((display_->width() - display_->text_width(l2)) / 2, 44, l2);
+        display_->send_buffer();
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        display_->clear();
+        display_->send_buffer();
+        display_->prepare_sleep();
+      }
+      power_.do_sleep();  // returns only if the touch is held through it
+    }
+  }
+
   // Pipo wakes up on screen while the hardware comes up. boot_play() keeps
   // the eyes animating through what used to be plain delays.
   ui::BootScreen boot_ui;
@@ -570,11 +600,17 @@ esp_err_t Application::start() {
   }
 
   wifi_.init(preferences_);
+  // A low cell can't feed WiFi's TX bursts without browning out; without a
+  // gauge there is nothing to check, and the capped TX power has to do.
+  wifi_.set_power_check([this]() {
+    const int mv = battery_.enabled() ? battery_.millivolts() : 0;
+    return mv == 0 || mv >= kWifiMinBatteryMv;
+  });
   wifi_.set_time_callback([this](uint64_t epoch_ms) {
     clock_.set_from_epoch_ms(epoch_ms, static_cast<int16_t>(preferences_.getInt("clk_tz", 0)));
   });
 
-  if (wifi_mode == "on" && wifi_.configured()) {
+  if (wifi_mode == "on" && wifi_.configured() && wifi_.power_ok()) {
     boot_ui.set(85, "what time is it?", ui::BootMood::kAwake);
     boot_play(100);
     const bool wifi_ok = wifi_.sync_blocking(20000);
@@ -625,6 +661,7 @@ esp_err_t Application::start() {
   });
 
   const std::string ble_name = preferences_.getString("ble_name", "Pipo");
+  ble_.set_low_power_radio(config_.has_battery);
   ESP_ERROR_CHECK(ble_.start(ble_name, [this](const std::string &cmd) {
     constexpr size_t kMaxQueued = 16;
     std::lock_guard<std::mutex> lock(cmd_mutex_);

@@ -438,6 +438,7 @@ export class MockBleTransport implements BleTransport {
           touch: 0,
           power: 0,
           battery: 0,
+          reset: 'power-on',
           props: {
             board: 'pipo-v1',
             panel: 'sh1106',

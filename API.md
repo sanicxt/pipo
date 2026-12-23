@@ -190,7 +190,9 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 - `ver` / `version` — firmware version: `ver=0.1.3`. Release builds carry the release version (CI writes it to `version.txt`); local builds report `git describe`, e.g. `ver=v0.1.2-3-gabc1234-dirty`. The sync JSON has it as `"fw"`.
 - `help` / `?`
 - `music` — plays Beethoven's "Ode to Joy" on the buzzer
-- `hw:status` — returns `{"type":"hw","display":N,"gyro":N,"buzzer":N,"touch":N,"power":N,"battery":N,"props":{...}}`.
+- `hw:status` — returns `{"type":"hw","display":N,"gyro":N,"buzzer":N,"touch":N,"power":N,"battery":N,"reset":"brownout","props":{...}}`.
+  `reset` is why Pipo last restarted: `power-on`, `restart`, `brownout` (the supply sagged, e.g. a low cell
+  during WiFi), `crash`, `watchdog`, `wake`, `reset pin`, `usb` or `other`; the sync JSON has it as `hardware.reset`.
   N is 0=present, 1=absent, 2=probe-failed (battery: 1 = not fitted on this build, 2 = fitted but no cell seen at boot).
   `props` are the read-only properties of the board profile (`boards.cpp`, fields in `config.hpp`); pins are GPIO numbers, -1 = not fitted; `battery` 1 = runs from a cell (power saving on), 0 = USB powered:
   `{"board":"pipo-v1","panel":"sh1106","addr":"0x3C","w":128,"h":64,"sda":10,"scl":7,"imu":"MPU-6500","touch_mode":"fixed","touch_pin":3,"power_rail_pin":0,"buzzer_pin":4,"status_led_pin":-1,"battery_adc_pin":1,"battery":1,"battery_divider_ratio":2.00}`.
@@ -199,7 +201,9 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 - `bat:cal` / `bat:cal=<gain>,<offset_mv>` / `bat:cal=reset` — view, set (gain `0.5–1.5`, offset `-500..500 mV`), or reset two-point battery calibration saved in NVS (`bat_gain`, `bat_off`). `bat:cal` also reports the latest unfiltered `raw` mV reading for multimeter calibration.
 - `wifi:ssid=<ssid>` — stores the WiFi SSID in NVS (used for time sync)
 - `wifi:pass=<password>` — stores the WiFi password in NVS
-- `wifi:sync` — one-shot WiFi connect + NTP sync (pool.ntp.org), sets the clock, then disconnects WiFi
+- `wifi:sync` — one-shot WiFi connect + NTP sync (time.google.com), sets the clock, then disconnects WiFi.
+  Notifies `wifi sync ok` or `wifi sync failed: <reason>`. WiFi transmits at 8.5 dBm so its bursts don't brown
+  out a battery board, and with a battery gauge it is skipped below 3.5 V (`battery too low for wifi`), at boot too.
 
 ## OTA Notes
 

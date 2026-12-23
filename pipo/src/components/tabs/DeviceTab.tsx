@@ -108,6 +108,19 @@ const WIFI_MODE_HINT: Record<number, string> = {
 };
 
 const formatPin = (pin: number) => (pin < 0 ? 'None' : `GPIO ${pin}`);
+
+// A brownout means the supply sagged (WiFi bursts or a flat cell).
+const RESET_LABELS: Record<string, string> = {
+  'power-on': 'Power on',
+  restart: 'Restart',
+  brownout: 'Power dip (brownout)',
+  crash: 'Crash',
+  watchdog: 'Watchdog',
+  wake: 'Woke from sleep',
+  'reset pin': 'Reset button',
+  usb: 'USB',
+};
+const resetLabel = (r: string) => RESET_LABELS[r] ?? 'Other';
 const pct = (ct: number) => `${Math.round((ct / 255) * 100)}%`;
 
 function hwStatus(val: number) {
@@ -463,6 +476,7 @@ export function DeviceTab({
                   {props.battery ? (
                     <Kv k="Level sensor" v={props.battery_adc_pin >= 0 ? `GPIO ${props.battery_adc_pin}` : 'None'} />
                   ) : null}
+                  {s.hardware.reset ? <Kv k="Last restart" v={resetLabel(s.hardware.reset)} /> : null}
                 </Rule>
               ) : null}
             </view>

@@ -21,6 +21,7 @@ namespace {
 constexpr char kTag[] = "pipo_wifi";
 constexpr uint32_t kSyncTaskStack = 4096;
 constexpr uint16_t kMaxScanAps = 20;
+constexpr int8_t kWifiTxPowerQdbm = 34;  // 0.25 dBm units: 8.5 dBm
 
 struct SyncContext {
   WifiTimeSyncService* self;
@@ -59,10 +60,14 @@ void wifi_event_handler(void* arg, esp_event_base_t event_base, int32_t event_id
 
 void sync_task(void* arg) {
   auto* ctx = static_cast<SyncContext*>(arg);
-  if (ctx->pre_sync) ctx->pre_sync();
-  const bool ok = ctx->self->sync_blocking(20000);
+  // Checked before pre_sync stops BLE, so a refused sync keeps the link.
+  const bool powered = ctx->self->power_ok();
+  if (powered && ctx->pre_sync) ctx->pre_sync();
+  const bool ok = powered && ctx->self->sync_blocking(20000);
   if (ctx->on_done) {
-    ctx->on_done(ok ? "wifi sync ok" : "wifi sync failed");
+    ctx->on_done(ok        ? "wifi sync ok"
+                 : powered ? "wifi sync failed: " + ctx->self->last_status()
+                           : std::string("wifi sync failed: battery too low for wifi"));
   }
   delete ctx;
   vTaskDelete(nullptr);
@@ -112,6 +117,11 @@ bool WifiTimeSyncService::bring_up() {
   s_sta_started = false;
   s_got_ip = false;
   s_disconnect_reason = 0;
+
+  if (!power_ok()) {
+    last_status_ = "battery too low for wifi";
+    return false;
+  }
 
   // Light sleep (CONFIG_PM_ENABLE) stalls the wifi task mid-start while the
   // station is in the disconnected state, so STA_START never fires.
@@ -168,7 +178,15 @@ bool WifiTimeSyncService::bring_up() {
     return false;
   }
 
-  // esp_coex_preference_set is deprecated in IDF v6.0.2, but the replacement
+  // WiFi TX at the default 20 dBm draws 300+ mA bursts, more than a LiPo
+  // through the board's small 3.3 V regulator holds up: the rail sags under
+  // the brownout level and the chip resets, sooner as the cell runs down.
+  // 8.5 dBm still reaches a home router with a much lower peak.
+  // Set after esp_wifi_start (it is ignored before), ahead of any scan or
+  // connect, the first frames sent.
+  esp_wifi_set_max_tx_power(kWifiTxPowerQdbm);
+
+  // esp_coex_preference_set is deprecated since IDF v6.0, but the replacement
   // esp_coex_status_bit_set/clear only expose BLE/BT status bits (no WIFI
   // equivalent), so there is no non-deprecated way to prefer wifi here.
   esp_coex_preference_set(ESP_COEX_PREFER_WIFI);
@@ -203,9 +221,6 @@ bool WifiTimeSyncService::sync_locked(uint32_t timeout_ms) {
     s_disconnect_reason = 0;
     s_got_ip = false;
     const esp_err_t connect_rc = esp_wifi_connect();
-    if (connect_rc == ESP_OK) {
-      esp_wifi_set_max_tx_power(60);
-    }
     if (connect_rc != ESP_OK) {
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
@@ -222,7 +237,6 @@ bool WifiTimeSyncService::sync_locked(uint32_t timeout_ms) {
     }
     if (got_ip) break;
     if (static_cast<uint32_t>(esp_timer_get_time() / 1000ULL) >= deadline) break;
-    esp_wifi_set_max_tx_power(80);
     vTaskDelay(pdMS_TO_TICKS(500));
   }
   if (!got_ip) {

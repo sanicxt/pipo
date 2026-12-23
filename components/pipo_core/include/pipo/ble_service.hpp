@@ -17,6 +17,8 @@ class BleService {
     using CommandHandler = std::function<std::string(const std::string&)>;
 
     esp_err_t start(const std::string& device_name, CommandHandler handler);
+    // Before start(): transmit at 0 dBm instead of +6 (battery boards).
+    void set_low_power_radio(bool on) { low_power_radio_ = on; }
     void stop(bool disconnect_connected = true);
     void start_advertising();
     bool advertising_enabled() const;
@@ -38,6 +40,7 @@ class BleService {
 
   private:
     CommandHandler command_handler_;
+    bool low_power_radio_ = false;
     OtaService ota_{};
     bool connected_ = false;
     // Advertising is off by default; the app decides when to advertise

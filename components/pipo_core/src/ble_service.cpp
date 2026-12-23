@@ -241,11 +241,13 @@ esp_err_t BleService::start(const std::string& device_name, CommandHandler handl
         notify_mutex_ = xSemaphoreCreateMutex();
     }
     ESP_ERROR_CHECK(nimble_port_init());
-    // One step below the +9 dBm default: plenty for a desk, less current
-    // on every packet.
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P6);
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P6);
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, ESP_PWR_LVL_P6);
+    // Below the +9 dBm default: plenty for a desk, less current on every
+    // packet. On a battery 0 dBm (still a room's reach) keeps the radio's
+    // bursts from browning out a weak cell.
+    const esp_power_level_t level = low_power_radio_ ? ESP_PWR_LVL_N0 : ESP_PWR_LVL_P6;
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, level);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, level);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, level);
     ble_att_set_preferred_mtu(BLE_ATT_MTU_MAX);
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb = on_sync;

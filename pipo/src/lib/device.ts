@@ -230,6 +230,8 @@ export const pipoStore = createReactiveStore({
     touch: -1,
     power: -1,
     battery: -1,
+    // Why Pipo last restarted (esp_reset_reason): 'brownout', 'crash', …
+    reset: '',
     props: null as HardwareProps | null,
   },
   battery: { on: false, mv: 0, pct: -1 },
@@ -713,6 +715,7 @@ function applyStatusJson(data: any) {
       if ('touch' in data.hardware) bleState.hardware.touch = data.hardware.touch;
       if ('power' in data.hardware) bleState.hardware.power = data.hardware.power;
       if ('battery' in data.hardware) bleState.hardware.battery = data.hardware.battery;
+      if (typeof data.hardware.reset === 'string') bleState.hardware.reset = data.hardware.reset;
       if (data.hardware.props) bleState.hardware.props = data.hardware.props;
     }
     if (data.wifi) {
@@ -738,6 +741,7 @@ function applyStatusJson(data: any) {
     if ('touch' in data) bleState.hardware.touch = data.touch;
     if ('power' in data) bleState.hardware.power = data.power;
     if ('battery' in data) bleState.hardware.battery = data.battery;
+    if (typeof data.reset === 'string') bleState.hardware.reset = data.reset;
     if (data.props) bleState.hardware.props = data.props;
   }
 
@@ -983,6 +987,7 @@ function cleanup() {
     touch: -1,
     power: -1,
     battery: -1,
+    reset: '',
     props: null,
   };
   bleState.battery = { on: false, mv: 0, pct: -1 };
