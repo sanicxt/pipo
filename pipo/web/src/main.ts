@@ -185,6 +185,45 @@ window.addEventListener('resize', () => {
 view.setAttribute('url', './main.web.bundle');
 document.body.appendChild(view);
 
+// Lynx lays out its default "linear" display with CSS style container
+// queries. Where it treats them as missing (Firefox, and any browser without
+// -webkit-box-reflect) a script tags each element from getComputedStyle when
+// it is connected instead. In Firefox and WebKit that runs before the app's
+// styles reach the element, and it only looks again when the class or style
+// changes, so every class-styled flex row stayed a column. Toggle a class on
+// each new element once styles apply, so the fallback reads them again.
+const hasStyleQueries =
+  CSS.supports('-webkit-box-reflect: above') &&
+  CSS.supports('transition-behavior:allow-discrete') &&
+  CSS.supports('content-visibility: auto');
+if (!hasStyleQueries) recheckLinearFallback(view);
+
+function recheckLinearFallback(host: HTMLElement) {
+  const root = host.shadowRoot;
+  if (!root) return;
+  const pending = new Set<Element>();
+  let frame = 0;
+  const flush = () => {
+    frame = 0;
+    for (const el of pending) {
+      if (!el.isConnected) continue;
+      el.classList.add('lynx-fallback-recheck');
+      el.classList.remove('lynx-fallback-recheck');
+    }
+    pending.clear();
+  };
+  const queue = (node: Node) => {
+    if (!(node instanceof Element)) return;
+    pending.add(node);
+    for (const child of node.querySelectorAll('*')) pending.add(child);
+    if (!frame) frame = requestAnimationFrame(flush);
+  };
+  new MutationObserver((records) => {
+    for (const record of records) record.addedNodes.forEach(queue);
+  }).observe(root, { childList: true, subtree: true });
+  queue(root.firstElementChild ?? host);
+}
+
 // Installable and usable offline (sw.js). Skipped for ?mock=1 and on the dev server.
 if ('serviceWorker' in navigator && !mock && import.meta.env.PROD) {
   window.addEventListener('load', () => {
