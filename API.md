@@ -203,6 +203,19 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 
 ## OTA Notes
 
-- OTA transport is BLE chunked full-image update (`.bin`)
-- Credit notifications are used for throughput/backpressure
-- Web OTA panel streams chunks and finalizes with DONE/ACK control sequence
+- OTA transport is BLE chunked full-image update (`.bin`): the app writes the packet size (2 bytes LE) and
+  an 8-byte meta block (`4c 52`, packet size, total size u32 LE) to the data characteristic, then `01`
+  (request) to the control characteristic.
+- The request ack is `02 <protocol> <credit batch> <window>`; current firmware sends `02 02 08 10`
+  (credit every 8 packets, window 16).
+  With protocol 2 the app writes firmware packets **without response** and keeps at most `<window>`
+  packets beyond the last credit. Every `<credit batch>` packets written to flash Pipo notifies a credit
+  `07 <packets written u32 LE>` (cumulative, so a lost credit can't stall the app).
+- Packets are `min(509, ATT MTU - 3)` bytes; every packet but the last must be full size, and `04` checks
+  the received size against the meta block, so a write cut short or lost fails the update (`06`)
+  instead of corrupting it. The web app uses 182-byte packets until the browser reports the MTU
+  (`maxWriteWithoutResponseSize`, Chrome 160+).
+- Older firmware acks with the single byte `02`; the app then writes every packet with response and
+  ignores its one-byte `07` credits.
+- `04` (done) validates the image: `05` means it is set to boot and Pipo restarts, `06` means it failed.
+  A `06` during the transfer means Pipo rejected a packet and abandoned the update.

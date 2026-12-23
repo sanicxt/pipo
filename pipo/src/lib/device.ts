@@ -1100,6 +1100,8 @@ const OTA_CTRL_REQUEST = new Uint8Array([0x01]);
 const OTA_CTRL_DONE = new Uint8Array([0x04]);
 const OTA_CTRL_REQUEST_ACK = 0x02;
 const OTA_CTRL_DONE_ACK = 0x05;
+const OTA_CTRL_DONE_NAK = 0x06;
+const OTA_CTRL_CREDIT = 0x07;
 
 export async function sendOTA(
   firmware: ArrayBuffer,
@@ -1127,12 +1129,19 @@ export async function sendOTA(
     aborted = true;
     rejectPending?.(new Error('Bluetooth disconnected during update'));
     rejectPending = null;
+    wakeStream?.();
   });
 
-  let resolveAck: ((val: number) => void) | null = null;
+  let resolveAck: ((val: Uint8Array) => void) | null = null;
 
-  const waitAck = (timeoutMs: number): Promise<number> =>
-    new Promise<number>((res, rej) => {
+  // Streaming state: credits report how many packets Pipo has written to
+  // flash; a done-nak mid-stream means it gave up.
+  let credited = 0;
+  let streamError = '';
+  let wakeStream: (() => void) | null = null;
+
+  const waitAck = (timeoutMs: number): Promise<Uint8Array> =>
+    new Promise<Uint8Array>((res, rej) => {
       if (aborted) return rej(new Error('disconnected'));
       resolveAck = res;
       rejectPending = rej;
@@ -1155,11 +1164,22 @@ export async function sendOTA(
     await transport.subscribe(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_CONTROL_UUID, (bytes) => {
       if (bytes.length === 0) return;
       const code = bytes[0];
+      // Credits never answer a request; older firmware sends them as one byte.
+      if (code === OTA_CTRL_CREDIT) {
+        if (bytes.length >= 5) {
+          credited = Math.max(credited, (bytes[1] | (bytes[2] << 8) | (bytes[3] << 16) | (bytes[4] << 24)) >>> 0);
+        }
+        wakeStream?.();
+        return;
+      }
       if (resolveAck) {
         const r = resolveAck;
         resolveAck = null;
         rejectPending = null;
-        r(code);
+        r(bytes);
+      } else if (code === OTA_CTRL_DONE_NAK) {
+        streamError = 'Pipo rejected a firmware chunk';
+        wakeStream?.();
       }
     });
 
@@ -1196,7 +1216,8 @@ export async function sendOTA(
       OTA_CTRL_REQUEST,
       true,
     );
-    const reqAck = await reqAckPromise;
+    const reqAckBytes = await reqAckPromise;
+    const reqAck = reqAckBytes[0];
 
     if (reqAck !== OTA_CTRL_REQUEST_ACK) {
       onProgress(0, `Update rejected (code ${reqAck}).`);
@@ -1211,11 +1232,33 @@ export async function sendOTA(
     let offset = 0;
     let packet = 0;
 
+    // Firmware that acks with protocol 2 takes writes without response,
+    // paced by credits; older firmware needs a response for every packet.
+    const streaming = reqAckBytes.length >= 4 && reqAckBytes[1] >= 2;
+    const window = streaming ? Math.max(1, reqAckBytes[3]) : 0;
+
+    const waitForCredit = () =>
+      new Promise<void>((res, rej) => {
+        const timer = setTimeout(() => {
+          wakeStream = null;
+          rej(new Error('Pipo stopped taking firmware'));
+        }, 10_000);
+        wakeStream = () => {
+          clearTimeout(timer);
+          wakeStream = null;
+          res();
+        };
+      });
+
     while (offset < total) {
       if (aborted) throw new Error('Bluetooth disconnected during update');
+      if (streamError) throw new Error(streamError);
+      if (streaming && packet - credited >= window) {
+        await waitForCredit();
+        continue;
+      }
       const slice = data.slice(offset, offset + packetSize);
-      // Use write-with-response to match firmware reliability fix and avoid dropped chunks.
-      await transport.write(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_DATA_UUID, slice, true);
+      await transport.write(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_DATA_UUID, slice, !streaming);
       offset += slice.byteLength;
       packet++;
 
@@ -1240,7 +1283,7 @@ export async function sendOTA(
     } catch {
       // Device may reboot before ATT write response arrives
     }
-    const doneAck = await doneAckPromise;
+    const doneAck = (await doneAckPromise)[0];
     await otaCleanup();
 
     if (doneAck === OTA_CTRL_DONE_ACK) {

@@ -119,28 +119,24 @@ int gatt_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_acce
         if (s_service && OS_MBUF_PKTLEN(ctxt->om) >= 1) {
             uint8_t opcode = 0;
             os_mbuf_copydata(ctxt->om, 0, 1, &opcode);
-            const uint8_t ack = s_service->ota_handle_control(opcode);
-            if (ack != OtaService::kCtrlNop) {
-                struct os_mbuf* om = ble_hs_mbuf_from_flat(&ack, 1);
-                ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om);
-            }
+            s_service->ota_notify_control(s_service->ota_handle_control(opcode));
         }
         return 0;
     }
 
     if (ble_uuid_cmp(uuid, &kOtaDataUuid.u) == 0 && ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
         if (s_service) {
+            // Only the NimBLE host task writes here, so one static buffer
+            // saves a heap allocation per packet during an update.
+            static uint8_t packet[BLE_ATT_ATTR_MAX_LEN];
             const size_t len = OS_MBUF_PKTLEN(ctxt->om);
-            std::string payload;
-            payload.resize(len);
+            if (len > sizeof(packet)) {
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
             if (len > 0) {
-                os_mbuf_copydata(ctxt->om, 0, len, payload.data());
+                os_mbuf_copydata(ctxt->om, 0, len, packet);
             }
-            const uint8_t code = s_service->ota_handle_data(reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
-            if (code != OtaService::kCtrlNop) {
-                struct os_mbuf* om = ble_hs_mbuf_from_flat(&code, 1);
-                ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om);
-            }
+            s_service->ota_notify_control(s_service->ota_handle_data(packet, len));
         }
         return 0;
     }
@@ -295,23 +291,6 @@ void BleService::poll() {
         s_idle_params_sent = true;
         restore_connection_params();
     }
-    if (connected_ && ota_.control_notify_pending()) {
-        const uint8_t code = ota_.control_notify_code();
-        if (s_ota_control_handle != 0) {
-            bool success = false;
-            for (int i = 0; i < 3; i++) {
-                struct os_mbuf* om = ble_hs_mbuf_from_flat(&code, 1);
-                if (ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om) == 0) {
-                    success = true;
-                    break;
-                }
-                vTaskDelay(pdMS_TO_TICKS(2));
-            }
-            if (success) {
-                ota_.consume_control_notify();
-            }
-        }
-    }
 }
 
 void BleService::notify_status(const std::string& status) {
@@ -404,16 +383,23 @@ uint8_t BleService::ota_handle_data(const uint8_t* data, size_t len) {
     return ota_.handle_data_write(data, len);
 }
 
-bool BleService::ota_has_pending_notify() const {
-    return ota_.control_notify_pending();
-}
-
-uint8_t BleService::ota_pending_notify_code() const {
-    return ota_.control_notify_code();
-}
-
-void BleService::ota_consume_pending_notify() {
-    ota_.consume_control_notify();
+void BleService::ota_notify_control(uint8_t code) const {
+    if (code == OtaService::kCtrlNop || s_ota_control_handle == 0) {
+        return;
+    }
+    uint8_t buf[OtaService::kCreditSize] = {code};
+    size_t len = 1;
+    if (code == OtaService::kCtrlRequestAck) {
+        uint8_t ack[OtaService::kAckSize];
+        len = ota_.request_ack_payload(ack);
+        std::copy(ack, ack + len, buf);
+    } else if (code == OtaService::kCtrlCredit) {
+        len = ota_.credit_payload(buf);
+    }
+    struct os_mbuf* om = ble_hs_mbuf_from_flat(buf, len);
+    if (om != nullptr) {
+        ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om);
+    }
 }
 
 std::string BleService::handle_command(const std::string& command) const {

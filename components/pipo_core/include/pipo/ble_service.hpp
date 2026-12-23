@@ -26,9 +26,8 @@ class BleService {
     std::string handle_command(const std::string& command) const;
     uint8_t ota_handle_control(uint8_t opcode);
     uint8_t ota_handle_data(const uint8_t* data, size_t len);
-    bool ota_has_pending_notify() const;
-    uint8_t ota_pending_notify_code() const;
-    void ota_consume_pending_notify();
+    // Notifies an OTA control code, with its payload for acks and credits.
+    void ota_notify_control(uint8_t code) const;
     void on_connected(uint16_t conn_handle);
     void on_disconnected();
     void set_fast_connection_params();

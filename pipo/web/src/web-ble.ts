@@ -17,6 +17,8 @@ interface Char extends EventTarget {
 }
 interface Server {
   connected: boolean;
+  // Chrome 160+: ATT MTU - 3 for the current link.
+  maxWriteWithoutResponseSize?: number;
   getPrimaryService(uuid: string): Promise<{ getCharacteristic(uuid: string): Promise<Char> }>;
 }
 interface Device extends EventTarget {
@@ -187,9 +189,16 @@ export function createWebBle(emit: (payload: unknown) => void) {
         }
         return ok();
       }
-      case 'mtu':
-        // Chrome negotiates the largest MTU itself and doesn't expose it.
-        return ok(512);
+      case 'mtu': {
+        // Chrome negotiates the MTU itself; only Chrome 160+ reports it. A
+        // write without response longer than MTU - 3 fails or is cut short
+        // depending on the OS, so until it's known assume 185 (CoreBluetooth's
+        // long-standing floor; Chrome asks for more everywhere). Pipo rejects
+        // a cut packet, so a wrong guess fails the update instead of
+        // corrupting it.
+        const max = server?.maxWriteWithoutResponseSize;
+        return ok(typeof max === 'number' && max > 20 ? max + 3 : 185);
+      }
       case 'hasService':
         if (!server) return ok(false);
         try {
