@@ -28,13 +28,16 @@ sensor. It is controlled over BLE from the companion app in `pipo/`
 
 ## Build
 
-Firmware (ESP-IDF v6.0.2, target esp32c3):
+Firmware (ESP-IDF v6.1.1, the same as CI, target esp32c3; installed with EIM):
 
 ```sh
-export IDF_PYTHON_ENV_PATH=$HOME/.espressif/python_env/idf6.0_py3.14_env
-source ~/.espressif/v6.0.2/esp-idf/export.sh
+source ~/.espressif/tools/activate_idf_v6.1.1.sh
 idf.py build
 ```
+
+- After an ESP-IDF update, `idf.py build` refuses the old build folder
+  (different Python env); run `idf.py fullclean` once, also for
+  `-B build/leor-legacy`.
 
 - `idf.py build` rewrites `sdkconfig` (comments, formatting). Afterwards run
   `git checkout -- sdkconfig` and re-apply only intended changes. Intended

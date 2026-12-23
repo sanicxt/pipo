@@ -8,7 +8,7 @@
   <p>
     <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square" alt="License: GPL v3" /></a>
     <img src="https://img.shields.io/badge/MCU-ESP32--C3-00979D.svg?style=flat-square" alt="ESP32-C3" />
-    <img src="https://img.shields.io/badge/Firmware-ESP--IDF_v6.0-E7352C.svg?style=flat-square" alt="ESP-IDF v6.0" />
+    <img src="https://img.shields.io/badge/Firmware-ESP--IDF_v6.1-E7352C.svg?style=flat-square" alt="ESP-IDF v6.1" />
     <img src="https://img.shields.io/badge/App-ReactLynx-FFC131.svg?style=flat-square" alt="ReactLynx" />
     <img src="https://img.shields.io/badge/Runtime-Bun-14151a.svg?style=flat-square" alt="Bun" />
   </p>
@@ -82,7 +82,7 @@ After installing on Android (minSdk 24 / Android 7.0+):
 
 | Component | Part | Notes |
 | --- | --- | --- |
-| MCU | ESP32-C3 | Native ESP-IDF v6.0 |
+| MCU | ESP32-C3 | Native ESP-IDF v6.1 |
 | Display | SH1106 or SSD1306 128×64 I²C OLED | Address `0x3C` |
 | IMU | MPU6050 / MPU6500 | Auto-detected at `0x68` or `0x69` |
 | Touch | TTP223 capacitive sensor | Wake source (RTC pin GPIO0–5) |
@@ -155,7 +155,7 @@ To build for custom wiring:
 ## Build & Flash Firmware (ESP-IDF v6)
 
 ```bash
-source ~/.espressif/v6.0.2/esp-idf/export.sh   # once per shell
+source ~/.espressif/tools/activate_idf_v6.1.1.sh   # once per shell (EIM install; or $IDF_PATH/export.sh)
 idf.py build
 idf.py flash monitor
 ```
