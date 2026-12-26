@@ -234,7 +234,9 @@ export const pipoStore = createReactiveStore({
     reset: '',
     props: null as HardwareProps | null,
   },
-  battery: { on: false, mv: 0, pct: -1 },
+  // bars: 0-4, -1 unknown. Bars rather than a percentage, since the ADC
+  // reading behind a resistor divider is only good to 100-200 mV.
+  battery: { on: false, mv: 0, bars: -1 },
   wifi: { ssid: '', status: '', pass: '' },
   wifiAps: [] as { ssid: string; rssi: number; auth: number }[],
   calPhase: 'idle' as 'idle' | 'wait' | 'capturing' | 'complete' | 'timeout',
@@ -265,6 +267,18 @@ export function logActivity(text: string, category: ActivityCategory) {
     { id: nextActivityId++, ts: Date.now(), text, category },
     ...bleState.activityLog,
   ].slice(0, 40);
+}
+
+const BATTERY_LABELS = ['Empty', 'Low', 'Half', 'Good', 'Full'];
+
+/** Word for a 0-4 bar level, '' when unknown. */
+export function batteryLabel(bars: number): string {
+  return BATTERY_LABELS[bars] ?? '';
+}
+
+/** Older firmware reports a percentage; map it onto the 0-4 bars. */
+function barsFromPct(pct: number): number {
+  return pct < 0 ? -1 : Math.min(4, Math.round(pct / 25));
 }
 
 function capWord(s: string): string {
@@ -706,7 +720,8 @@ function applyStatusJson(data: any) {
     if (data.battery) {
       if ('on' in data.battery) bleState.battery.on = data.battery.on === 1;
       if ('mv' in data.battery) bleState.battery.mv = data.battery.mv;
-      if ('pct' in data.battery) bleState.battery.pct = data.battery.pct;
+      if ('bars' in data.battery) bleState.battery.bars = data.battery.bars;
+      else if ('pct' in data.battery) bleState.battery.bars = barsFromPct(data.battery.pct);
     }
     if (data.hardware) {
       if ('display' in data.hardware) bleState.hardware.display = data.hardware.display;
@@ -806,13 +821,15 @@ function handleStatusBytes(bytes: Uint8Array) {
   const value = chunk;
   bleState.lastStatus = value;
 
-  if (value.startsWith('bat:')) {
+  // bat:cal replies carry a raw mV, not a level; leave the level alone.
+  if (value.startsWith('bat:') && !value.startsWith('bat:cal')) {
     const body = value.substring(4);
     bleState.battery.on = !body.startsWith('off');
     const mv = body.match(/mv=(\d+)/);
     bleState.battery.mv = mv ? parseInt(mv[1], 10) : 0;
-    const pct = body.match(/^(\d+)%/);
-    bleState.battery.pct = pct ? parseInt(pct[1], 10) : -1;
+    const bars = body.match(/^(\d)\/4/);
+    const pct = body.match(/^(\d+)%/); // firmware from before bars
+    bleState.battery.bars = bars ? parseInt(bars[1], 10) : pct ? barsFromPct(parseInt(pct[1], 10)) : -1;
     return;
   }
 
@@ -990,7 +1007,7 @@ function cleanup() {
     reset: '',
     props: null,
   };
-  bleState.battery = { on: false, mv: 0, pct: -1 };
+  bleState.battery = { on: false, mv: 0, bars: -1 };
   if (wasConnected) {
     haptic('heavy');
     logActivity('Disconnected', 'device');

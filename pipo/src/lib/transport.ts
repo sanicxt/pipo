@@ -430,7 +430,7 @@ export class MockBleTransport implements BleTransport {
           sec: clockSeconds,
           fmt: this.mockState.clockFmt,
         },
-        battery: { on: 1, mv: 3990, pct: 87 },
+        battery: { on: 1, mv: 3990, bars: 4, pct: 100 },
         hardware: {
           display: 0,
           gyro: 0,
@@ -646,7 +646,7 @@ export class MockBleTransport implements BleTransport {
 
     if (cmd === 'bat') {
       setTimeout(
-        () => this.emitText(BLE_CONFIG.STATUS_CHAR_UUID, 'bat:87% mv=3990 pin=1'),
+        () => this.emitText(BLE_CONFIG.STATUS_CHAR_UUID, 'bat:4/4 mv=3990 pin=1'),
         30,
       );
       return;

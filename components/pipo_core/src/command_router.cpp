@@ -156,6 +156,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
     const std::string status_safe = json_escape(wifi_.last_status());
     // The app compares this with its latest GitHub release to offer updates.
     const std::string fw_safe = json_escape(esp_app_get_description()->version);
+    const int bars = battery_ != nullptr ? battery_->bars() : -1;
     std::snprintf(
         buf, out.size(),
         "{\"type\":\"sync\",\"fw\":\"%s\",\"face\":\"%s\",\"settings\":{\"ew\":%d,\"eh\":%d,\"es\":%d,\"er\":%d,\"mw\":%d,\"bi\":%d,\"gs\":%d,\"os\":%d,\"ss\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
@@ -165,7 +166,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         "\"shuffle\":{\"emin\":%u,\"emax\":%u,\"nmin\":%u,\"nmax\":%u},"
         "\"breathing\":{\"on\":%d,\"i\":\"%.2f\",\"s\":\"%.2f\"},"
         "\"ble\":{\"win\":%u},"
-        "\"battery\":{\"on\":%d,\"mv\":%d,\"pct\":%d},"
+        "\"battery\":{\"on\":%d,\"mv\":%d,\"bars\":%d,\"pct\":%d},"
         "\"gesture\":%s,\"hardware\":{\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,\"reset\":\"%s\",\"props\":%s},"
         "\"wifi\":{\"ssid\":\"%s\",\"status\":\"%s\"}}",
         fw_safe.c_str(), face_.c_str(),
@@ -183,7 +184,9 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         static_cast<unsigned>(shuffle_.expr_min_ms() / 1000U), static_cast<unsigned>(shuffle_.expr_max_ms() / 1000U), static_cast<unsigned>(shuffle_.neutral_min_ms() / 1000U), static_cast<unsigned>(shuffle_.neutral_max_ms() / 1000U),
         eyes_.get_breathing_enabled() ? 1 : 0, eyes_.get_breathing_intensity(), eyes_.get_breathing_speed(),
         ble_window_ms,
-        battery_ != nullptr && battery_->enabled() ? 1 : 0, battery_ != nullptr ? battery_->millivolts() : 0, battery_ != nullptr ? battery_->percent() : -1,
+        battery_ != nullptr && battery_->enabled() ? 1 : 0, battery_ != nullptr ? battery_->millivolts() : 0, bars,
+        // pct = bars x 25 for apps from before bars.
+        bars >= 0 ? bars * 100 / BatteryService::kMaxBars : -1,
         gestures_.settings_json().c_str(),
         static_cast<int>(hw_.display), static_cast<int>(hw_.gyro),
         static_cast<int>(hw_.buzzer), static_cast<int>(hw_.touch),

@@ -48,7 +48,7 @@ A companion app built with **ReactLynx** ([Lynx](https://lynxjs.org)), **Rspeedy
 - **Face** — Live pixel-exact 3D OLED mirror (drag to look around, double-tap to blink, long-press to browse all expressions), quick actions, mouth animations, breathing, and mood shuffle.
 - **Moves** — Toggle gesture matching and inverted mount, remap every gesture to a reaction, tune confidence/cooldown/thresholds, and run guided calibration.
 - **Clock** — Live drift indicator against your phone or computer clock, one-tap sync, `12h`/`24h` toggle, and sleep timer presets.
-- **Device** — 3D eye shape & transition presets with live mirror preview, read-only OLED panel info with brightness & test pattern, Android notification forwarding controls, device name & BLE window, Wi-Fi NTP sync, battery voltage/percentage readout, read-only board profile inspector, BLE OTA updates, and theme switcher (`System` / `Light` / `Dark`).
+- **Device** — 3D eye shape & transition presets with live mirror preview, read-only OLED panel info with brightness & test pattern, Android notification forwarding controls, device name & BLE window, Wi-Fi NTP sync, battery voltage and level (4 bars) readout, read-only board profile inspector, BLE OTA updates, and theme switcher (`System` / `Light` / `Dark`).
 
 ### Quick start
 
@@ -88,7 +88,7 @@ After installing on Android (minSdk 24 / Android 7.0+):
 | Touch | TTP223 capacitive sensor | Wake source (RTC pin GPIO0–5) |
 | Optional | PNP transistor (e.g. 2N3906) | Cuts OLED/IMU rail in deep sleep |
 | Optional | Passive buzzer | UI tones and melodies |
-| Optional | LiPo cell + charger + 2 × 220 kΩ divider | Battery percentage and voltage |
+| Optional | LiPo cell + charger + 2 × 220 kΩ divider | Battery level (4 bars) and voltage |
 
 ### Default wiring (`pipo-v1`)
 

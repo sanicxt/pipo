@@ -24,31 +24,20 @@ constexpr int kSamples = 32;
 constexpr int kTrimCount = 4;
 constexpr uint32_t kSampleIntervalMs = 10000;
 constexpr uint32_t kLogIntervalMs = 60000;
-constexpr uint32_t kSaveIntervalMs = 900000;  // Save every 15 min to minimize flash wear.
-constexpr uint32_t kMinCycleSeconds = 1800;   // Ignore short bench tests (< 30 min).
-constexpr int kMinCycleDropMv = 450;
-constexpr int kChargeJumpMv = 200;
-constexpr int kLowCommitMv = 3450;
-constexpr int kFullResetMv = 4120;
 constexpr float kEmaAlpha = 0.15f;
 // Below this the pin is floating or the cell is gone; a protected LiPo cuts
 // out near 2.5-3.0 V, so nothing real reads lower.
 constexpr int kNoCellMv = 2500;
 
-struct CurvePoint {
-    int16_t mv;
-    int8_t pct;
-};
-
-// Resting single-cell LiPo discharge curve. The knee is around 3.7 V, so a
-// straight line from 3.0 to 4.2 V would read far too high through most of
-// the discharge.
-constexpr CurvePoint kCurve[] = {
-    {4200, 100}, {4150, 95}, {4110, 90}, {4080, 85}, {4020, 80}, {3980, 75},
-    {3950, 70},  {3910, 65}, {3870, 60}, {3850, 55}, {3840, 50}, {3820, 45},
-    {3800, 40},  {3790, 35}, {3770, 30}, {3750, 25}, {3730, 20}, {3710, 15},
-    {3690, 10},  {3610, 5},  {3270, 0},
-};
+// Lowest cell voltage for 1..4 bars, read under Pipo's own load. A charged
+// cell sags to about 4.0-4.1 V once the charger lets go, and the knee of
+// the discharge sits near 3.7 V; below 3.55 V a LiPo has little left.
+constexpr int kBarMv[BatteryService::kMaxBars] = {3550, 3700, 3800, 3950};
+// A bar changes only once the voltage is this far past its threshold and
+// has stayed there for a few readings (10 s apart), so load spikes, ADC
+// noise and a charger's wobble don't flip it back and forth.
+constexpr int kBarHysteresisMv = 40;
+constexpr int kBarConfirmSamples = 3;
 
 adc_oneshot_unit_handle_t as_unit(void* p) { return static_cast<adc_oneshot_unit_handle_t>(p); }
 adc_cali_handle_t as_cali(void* p) { return static_cast<adc_cali_handle_t>(p); }
@@ -57,180 +46,10 @@ adc_cali_handle_t as_cali(void* p) { return static_cast<adc_cali_handle_t>(p); }
 
 BatteryService::~BatteryService() { end(); }
 
-int BatteryService::percent_from_mv(int mv) {
-    constexpr int n = sizeof(kCurve) / sizeof(kCurve[0]);
-    if (mv >= kCurve[0].mv) return 100;
-    if (mv <= kCurve[n - 1].mv) return 0;
-    for (int i = 1; i < n; ++i) {
-        if (mv >= kCurve[i].mv) {
-            const CurvePoint& hi = kCurve[i - 1];
-            const CurvePoint& lo = kCurve[i];
-            return lo.pct + (mv - lo.mv) * (hi.pct - lo.pct) / (hi.mv - lo.mv);
-        }
-    }
-    return 0;
-}
-
-void BatteryService::load_learning(const LearningState& state) {
-    learn_ = state;
-    if (learn_.learned_max_mv < 3900 || learn_.learned_max_mv > 4350) learn_.learned_max_mv = 4180;
-    if (learn_.learned_min_mv < 3000 || learn_.learned_min_mv > 3700) learn_.learned_min_mv = 3350;
-    if (learn_.cycle_budget_s > 7U * 86400U) learn_.cycle_budget_s = 0;
-    learning_boot_checked_ = false;
-    cycle_committed_ = false;
-    learning_dirty_ = false;
-}
-
-bool BatteryService::consume_learning_dirty() {
-    if (!learning_dirty_) return false;
-    learning_dirty_ = false;
-    return true;
-}
-
-void BatteryService::prepare_sleep(uint32_t now_ms) {
-    if (unit_ == nullptr || pct_ < 0) return;
-    update_learning(now_ms);
-    learn_.last_mv = static_cast<uint16_t>(mv_);
-    learning_dirty_ = true;
-}
-
-int BatteryService::remaining_minutes() const {
-    if (learn_.cycle_budget_s == 0 || pct_ < 0) return -1;
-    if (learn_.active_s >= learn_.cycle_budget_s) return 0;
-    return static_cast<int>((learn_.cycle_budget_s - learn_.active_s) / 60U);
-}
-
-void BatteryService::commit_cycle_if_valid(int end_mv) {
-    if (cycle_committed_) return;
-    // Stop recalibrating after kMaxLearnCycles to avoid continuous drift and extra flash wear.
-    if (learn_.cycles >= kMaxLearnCycles) return;
-    if (learn_.peak_mv < 3950) return;
-    if ((learn_.peak_mv - end_mv) < kMinCycleDropMv) return;
-    if (learn_.active_s < kMinCycleSeconds) return;
-
-    cycle_committed_ = true;
-    learning_dirty_ = true;
-
-    if (learn_.cycle_budget_s == 0 || learn_.cycles == 0) {
-        learn_.cycle_budget_s = learn_.active_s;
-        learn_.learned_max_mv = learn_.peak_mv;
-        learn_.learned_min_mv = static_cast<uint16_t>(std::max(3000, std::min(3700, end_mv)));
-    } else {
-        // Blend new completed cycle smoothly until calibration locks.
-        learn_.cycle_budget_s = (learn_.cycle_budget_s + learn_.active_s) / 2U;
-        learn_.learned_max_mv = static_cast<uint16_t>((learn_.learned_max_mv + learn_.peak_mv) / 2U);
-        const int clamped_min = std::max(3000, std::min(3700, end_mv));
-        learn_.learned_min_mv = static_cast<uint16_t>((learn_.learned_min_mv + clamped_min) / 2);
-    }
-    ++learn_.cycles;
-    ESP_LOGI(kTag, "learned battery cycle %u/%u: budget=%lum min=%dmV max=%dmV%s",
-             static_cast<unsigned>(learn_.cycles),
-             static_cast<unsigned>(kMaxLearnCycles),
-             static_cast<unsigned long>(learn_.cycle_budget_s / 60U),
-             static_cast<int>(learn_.learned_min_mv),
-             static_cast<int>(learn_.learned_max_mv),
-             learn_.cycles >= kMaxLearnCycles ? " [locked]" : "");
-}
-
-int BatteryService::estimate_percent(int mv) const {
-    // Shift voltage slightly toward the learned cell range once a cycle exists.
-    int adj_mv = mv;
-    if (learn_.cycles > 0 && learn_.learned_max_mv > learn_.learned_min_mv + 300) {
-        const float span = static_cast<float>(learn_.learned_max_mv - learn_.learned_min_mv);
-        const float norm = (static_cast<float>(mv) - learn_.learned_min_mv) / span;
-        adj_mv = static_cast<int>(3270.0f + norm * (4200.0f - 3270.0f) + 0.5f);
-    }
-    const int curve_pct = percent_from_mv(adj_mv);
-
-    // Without a learned cycle (or near empty where voltage safety matters), use the curve alone.
-    if (learn_.cycle_budget_s == 0 || mv <= 3500) {
-        return curve_pct;
-    }
-
-    int timer_pct = 100 - static_cast<int>((learn_.active_s * 100ULL) / learn_.cycle_budget_s);
-    timer_pct = std::max(0, std::min(100, timer_pct));
-    return (curve_pct * 7 + timer_pct * 3 + 5) / 10;
-}
-
-void BatteryService::update_learning(uint32_t now_ms) {
-    if (mv_ < kNoCellMv) {
-        last_runtime_ms_ = now_ms;
-        return;
-    }
-
-    if (!learning_boot_checked_) {
-        learning_boot_checked_ = true;
-        last_runtime_ms_ = now_ms;
-        last_save_ms_ = now_ms;
-        cycle_min_mv_ = mv_;
-
-        const bool charged_while_off =
-            (learn_.last_mv >= kNoCellMv && mv_ >= learn_.last_mv + kChargeJumpMv) ||
-            (mv_ >= kFullResetMv && learn_.active_s >= kMinCycleSeconds);
-        if (charged_while_off) {
-            if (learn_.last_mv >= kNoCellMv) {
-                commit_cycle_if_valid(learn_.last_mv);
-            }
-            learn_.active_s = 0;
-            learn_.peak_mv = static_cast<uint16_t>(mv_);
-            cycle_min_mv_ = mv_;
-            cycle_committed_ = false;
-            learn_.flags |= 1U;
-            learn_.last_mv = static_cast<uint16_t>(mv_);
-            learning_dirty_ = true;
-            ESP_LOGI(kTag, "new battery cycle detected on boot (%dmV)", mv_);
-            return;
-        }
-        if ((learn_.flags & 1U) == 0) {
-            learn_.flags |= 1U;
-            learn_.peak_mv = static_cast<uint16_t>(mv_);
-            learn_.active_s = 0;
-            learn_.last_mv = static_cast<uint16_t>(mv_);
-            learning_dirty_ = true;
-        }
-        if (mv_ > learn_.peak_mv) learn_.peak_mv = static_cast<uint16_t>(mv_);
-        return;
-    }
-
-    // Track awake battery runtime in whole seconds (survives 32-bit ms wraparound).
-    const uint32_t dt_ms = now_ms - last_runtime_ms_;
-    last_runtime_ms_ = now_ms;
-    if (dt_ms < 60000U) {
-        runtime_accum_ms_ += dt_ms;
-        if (runtime_accum_ms_ >= 1000U) {
-            learn_.active_s += runtime_accum_ms_ / 1000U;
-            runtime_accum_ms_ %= 1000U;
-        }
-    }
-
-    if (mv_ < cycle_min_mv_ || cycle_min_mv_ == 0) cycle_min_mv_ = mv_;
-
-    // Detect charger/full recharge while awake.
-    if ((mv_ >= cycle_min_mv_ + kChargeJumpMv && learn_.active_s >= 300U) ||
-        (mv_ >= kFullResetMv && learn_.active_s >= kMinCycleSeconds)) {
-        commit_cycle_if_valid(cycle_min_mv_);
-        learn_.active_s = 0;
-        learn_.peak_mv = static_cast<uint16_t>(mv_);
-        cycle_min_mv_ = mv_;
-        cycle_committed_ = false;
-        learn_.last_mv = static_cast<uint16_t>(mv_);
-        learning_dirty_ = true;
-        last_save_ms_ = now_ms;
-        return;
-    }
-
-    if (mv_ > learn_.peak_mv) learn_.peak_mv = static_cast<uint16_t>(mv_);
-
-    // Save the cycle as soon as we reach the low threshold so a BMS cutoff keeps it.
-    if (mv_ <= kLowCommitMv) {
-        commit_cycle_if_valid(mv_);
-    }
-
-    if (static_cast<int32_t>(now_ms - (last_save_ms_ + kSaveIntervalMs)) >= 0) {
-        last_save_ms_ = now_ms;
-        learn_.last_mv = static_cast<uint16_t>(mv_);
-        learning_dirty_ = true;
-    }
+int BatteryService::bars_from_mv(int mv) {
+    int bars = 0;
+    while (bars < kMaxBars && mv >= kBarMv[bars]) ++bars;
+    return bars;
 }
 
 void BatteryService::set_calibration(float gain, float offset_mv) {
@@ -294,7 +113,8 @@ bool BatteryService::begin(int gpio, float divider) {
     filtered_mv_ = 0.0f;
     raw_mv_ = 0;
     mv_ = 0;
-    pct_ = -1;
+    bars_ = -1;
+    pending_count_ = 0;
     next_sample_ms_ = 0;
     next_log_ms_ = 0;
     sample();
@@ -313,7 +133,7 @@ void BatteryService::end() {
     channel_ = -1;
     raw_mv_ = 0;
     mv_ = 0;
-    pct_ = -1;
+    bars_ = -1;
 }
 
 int BatteryService::read_pin_mv() {
@@ -364,13 +184,27 @@ void BatteryService::sample() {
     mv_ = static_cast<int>(filtered_mv_ + 0.5f);
 
     if (mv_ < kNoCellMv) {
-        pct_ = -1;
+        bars_ = -1;
         return;
     }
-    const int pct = estimate_percent(mv_);
-    // Step only on a 2% change so the clock does not flicker between neighbours.
-    if (pct_ < 0 || std::abs(pct - pct_) >= 2 || pct == 0 || pct == 100) {
-        pct_ = pct;
+    if (bars_ < 0) {
+        bars_ = bars_from_mv(mv_);
+        return;
+    }
+    const int up = bars_from_mv(mv_ - kBarHysteresisMv);
+    const int down = bars_from_mv(mv_ + kBarHysteresisMv);
+    const int next = up > bars_ ? up : down < bars_ ? down : bars_;
+    if (next == bars_) {
+        pending_count_ = 0;
+        return;
+    }
+    if (next != pending_bars_) {
+        pending_bars_ = next;
+        pending_count_ = 0;
+    }
+    if (++pending_count_ >= kBarConfirmSamples) {
+        bars_ = next;
+        pending_count_ = 0;
     }
 }
 
@@ -380,20 +214,12 @@ void BatteryService::poll(uint32_t now_ms) {
         next_sample_ms_ = now_ms + kSampleIntervalMs;
         sample();
     }
-    update_learning(now_ms);
     if (static_cast<int32_t>(now_ms - next_log_ms_) >= 0) {
         next_log_ms_ = now_ms + kLogIntervalMs;
-        if (pct_ >= 0 && pct_ <= 10) {
+        if (bars_ == 0) {
             ESP_LOGW(kTag, "battery low: %s", status_string().c_str());
         } else {
-            const int rem = remaining_minutes();
-            if (rem >= 0) {
-                ESP_LOGI(kTag, "%s est=%dm (cyc=%u)", status_string().c_str(), rem,
-                         static_cast<unsigned>(learn_.cycles));
-            } else {
-                ESP_LOGI(kTag, "%s (learning active=%lum)", status_string().c_str(),
-                         static_cast<unsigned long>(learn_.active_s / 60U));
-            }
+            ESP_LOGI(kTag, "%s", status_string().c_str());
         }
     }
 }
@@ -402,10 +228,10 @@ std::string BatteryService::status_string() const {
     char buf[64];
     if (unit_ == nullptr) {
         std::snprintf(buf, sizeof(buf), "bat:off");
-    } else if (pct_ < 0) {
+    } else if (bars_ < 0) {
         std::snprintf(buf, sizeof(buf), "bat:none pin=%d mv=%d", gpio_, mv_);
     } else {
-        std::snprintf(buf, sizeof(buf), "bat:%d%% mv=%d pin=%d", pct_, mv_, gpio_);
+        std::snprintf(buf, sizeof(buf), "bat:%d/%d mv=%d pin=%d", bars_, kMaxBars, mv_, gpio_);
     }
     return buf;
 }

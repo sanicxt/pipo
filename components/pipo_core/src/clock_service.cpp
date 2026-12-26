@@ -29,7 +29,7 @@ constexpr uint32_t kSaneTimeMinSec = 1704067200U; // 2024-01-01
 
 RTC_NOINIT_ATTR RetainedClockState s_clock_state;
 
-// Redraw key layout: bits 0-10 minute of day, 12-18 battery level + 1,
+// Redraw key layout: bits 0-10 minute of day, 12-18 battery bars + 1,
 // 30 BLE link, 31 colon phase.
 constexpr uint32_t kDrawKeyColonBit = 0x80000000U;
 constexpr uint32_t kDrawKeyBleBit = 0x40000000U;
@@ -51,8 +51,8 @@ void set_system_time(uint64_t epoch_ms_value) {
 }  // namespace
 
 uint32_t ClockService::make_draw_key(uint32_t minute_of_day, bool colon_on, bool ble_connected,
-                                     int battery_pct) const {
-    uint32_t key = minute_of_day | (static_cast<uint32_t>(battery_pct + 1) << 12);
+                                     int battery_bars) const {
+    uint32_t key = minute_of_day | (static_cast<uint32_t>(battery_bars + 1) << 12);
     if (colon_on) {
         key |= kDrawKeyColonBit;
     }
@@ -206,12 +206,12 @@ std::string ClockService::status_string(bool ble_connected) const {
     return buf;
 }
 
-void ClockService::draw(DisplayBackend& display, bool ble_connected, int battery_pct) {
+void ClockService::draw(DisplayBackend& display, bool ble_connected, int battery_bars) {
     ui::ClockView v;
     v.has_time = has_time_;
     v.use_24h = use_24_hour_;
     v.ble_connected = ble_connected;
-    v.battery_pct = battery_pct > 100 ? 100 : battery_pct;
+    v.battery_bars = battery_bars;
     const uint32_t sod = seconds_of_day();
     v.colon_on = (sod % 2U) == 0U;
     if (has_time_) {
@@ -225,7 +225,7 @@ void ClockService::draw(DisplayBackend& display, bool ble_connected, int battery
         v.mday = tm_value.tm_mday;
     }
     // Only rewrite the panel when something visible changed.
-    const uint32_t draw_key = make_draw_key(sod / 60U, v.colon_on, ble_connected, v.battery_pct);
+    const uint32_t draw_key = make_draw_key(sod / 60U, v.colon_on, ble_connected, v.battery_bars);
     if (draw_key == last_draw_key_) {
         return;
     }

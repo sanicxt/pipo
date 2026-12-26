@@ -31,46 +31,25 @@ class BatteryService {
     int millivolts() const { return mv_; }
     // Latest unfiltered cell voltage in mV (for multimeter calibration).
     int raw_millivolts() const { return raw_mv_; }
-    // 0-100, or -1 when disabled, not read yet, or no cell on the pin.
-    int percent() const { return pct_; }
+    // Charge in bars, 0 (empty) to kMaxBars, or -1 when disabled, not read
+    // yet, or no cell on the pin. Bars, not a percentage: an ADC behind a
+    // 220k divider, read while Pipo draws current from a small cell, is off
+    // by 100-200 mV, which is 15-20% on the flat middle of the LiPo curve.
+    int bars() const { return bars_; }
+    static constexpr int kMaxBars = 4;
     std::string status_string() const;
 
     // Whether the clock face draws the level; independent of reading it.
     void set_show_on_clock(bool on) { show_on_clock_ = on; }
     bool show_on_clock() const { return show_on_clock_; }
-    // Level for the clock face, -1 to hide it.
-    int clock_percent() const { return show_on_clock_ ? pct_ : -1; }
+    // Bars for the clock face, -1 to hide it.
+    int clock_bars() const { return show_on_clock_ ? bars_ : -1; }
 
-    // Internal learned discharge-cycle state (saved to NVS automatically).
-    struct LearningState {
-        uint32_t active_s = 0;        // Awake seconds since last charge/cycle start.
-        uint32_t cycle_budget_s = 0;  // Learned awake seconds per full cycle (0 = unlearned).
-        uint16_t peak_mv = 0;         // Highest resting voltage in the current cycle.
-        uint16_t last_mv = 0;         // Last saved cell voltage (detects charging while off).
-        uint16_t learned_max_mv = 4180;
-        uint16_t learned_min_mv = 3350;
-        uint8_t cycles = 0;           // Calibration cycles learned (locked at kMaxLearnCycles).
-        uint8_t flags = 0;            // bit0: cycle tracking active.
-    };
-
-    static constexpr uint8_t kMaxLearnCycles = 3;
-
-    void load_learning(const LearningState& state);
-    const LearningState& learning_state() const { return learn_; }
-    bool consume_learning_dirty();
-    // Called right before deep sleep so elapsed awake time is not lost.
-    void prepare_sleep(uint32_t now_ms);
-    int remaining_minutes() const;
-    bool learning_locked() const { return learn_.cycles >= kMaxLearnCycles; }
-
-    static int percent_from_mv(int mv);
+    static int bars_from_mv(int mv);
 
   private:
     int read_pin_mv();
     void sample();
-    void update_learning(uint32_t now_ms);
-    void commit_cycle_if_valid(int end_mv);
-    int estimate_percent(int mv) const;
 
     void* unit_ = nullptr;  // adc_oneshot_unit_handle_t
     void* cali_ = nullptr;  // adc_cali_handle_t
@@ -82,17 +61,11 @@ class BatteryService {
     float filtered_mv_ = 0.0f;
     int raw_mv_ = 0;
     int mv_ = 0;
-    int pct_ = -1;
-    int cycle_min_mv_ = 0;
+    int bars_ = -1;
+    int pending_bars_ = -1;  // a change waiting for kBarConfirmSamples readings
+    int pending_count_ = 0;
     uint32_t next_sample_ms_ = 0;
     uint32_t next_log_ms_ = 0;
-    uint32_t last_runtime_ms_ = 0;
-    uint32_t last_save_ms_ = 0;
-    uint32_t runtime_accum_ms_ = 0;
-    bool learning_dirty_ = false;
-    bool learning_boot_checked_ = false;
-    bool cycle_committed_ = false;
-    LearningState learn_{};
     bool show_on_clock_ = true;
 };
 

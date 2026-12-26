@@ -24,13 +24,13 @@ class ClockService {
     uint64_t epoch_ms() const;
     int16_t tz_offset() const { return tz_offset_minutes_; }
     std::string status_string(bool ble_connected) const;
-    // battery_pct < 0 hides the battery indicator. Cheap when nothing changed.
-    void draw(DisplayBackend& display, bool ble_connected, int battery_pct);
+    // battery_bars (0-4) < 0 hides the battery indicator. Cheap when nothing changed.
+    void draw(DisplayBackend& display, bool ble_connected, int battery_bars);
     // Force the next draw() to repaint, e.g. after another screen used the panel.
     void invalidate() { last_draw_key_ = UINT32_MAX; }
 
   private:
-    uint32_t make_draw_key(uint32_t minute_of_day, bool colon_on, bool ble_connected, int battery_pct) const;
+    uint32_t make_draw_key(uint32_t minute_of_day, bool colon_on, bool ble_connected, int battery_bars) const;
     void save_retained_state();
     void update_tz_env() const;
 

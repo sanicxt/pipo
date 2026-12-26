@@ -185,18 +185,14 @@ void draw_ble_rune(DisplayBackend& d, int x, int y) {
     d.draw_line(x + 4, y + 6, x, y + 2);
 }
 
-// Battery outline with a fill bar; returns the width used.
-int draw_battery(DisplayBackend& d, int right_x, int y, int pct) {
-    pct = std::clamp(pct, 0, 100);
-    char buf[8];
-    std::snprintf(buf, sizeof(buf), "%d%%", pct);
-    const int tw = d.text_width(buf);
-    const int x = right_x - tw - 16;
-    rframe(d, x, y, 12, 7, 1, 1);
-    d.fill_box(x + 12, y + 2, 2, 3);
-    const int fill = (pct * 8 + 50) / 100;
-    if (fill > 0) d.fill_box(x + 2, y + 2, fill, 3);
-    d.draw_text(right_x - tw, y + 7, buf);
+// Battery outline with up to four segments (no number: the ADC reading is
+// too rough for one); returns the width used.
+int draw_battery(DisplayBackend& d, int right_x, int y, int bars) {
+    bars = std::clamp(bars, 0, 4);
+    const int x = right_x - 20;
+    rframe(d, x, y, 19, 7, 1, 1);
+    d.fill_box(x + 19, y + 2, 2, 3);
+    for (int i = 0; i < bars; ++i) d.fill_box(x + 2 + i * 4, y + 2, 3, 3);
     return right_x - x;
 }
 
@@ -470,8 +466,8 @@ void draw_clock(DisplayBackend& d, const ClockView& v) {
     }
     d.draw_text(2, 9, date);
     int right = d.width() - 1;
-    if (v.battery_pct >= 0) {
-        right -= draw_battery(d, right, 2, v.battery_pct) + 4;
+    if (v.battery_bars >= 0) {
+        right -= draw_battery(d, right, 2, v.battery_bars) + 4;
     }
     if (v.ble_connected) {
         draw_ble_rune(d, right - 5, 1);
