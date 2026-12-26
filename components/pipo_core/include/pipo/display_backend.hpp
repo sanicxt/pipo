@@ -23,6 +23,7 @@ class DisplayBackend {
     virtual void clear() = 0;
     virtual void send_buffer() = 0;
     virtual void prepare_sleep() {}
+    virtual void set_power_save(bool /*off*/) {}
     virtual void set_contrast(uint8_t value) = 0;
     virtual void set_color(uint8_t color) = 0;
 
@@ -103,6 +104,7 @@ class U8g2DisplayBackend final : public DisplayBackend {
     void clear() override;
     void send_buffer() override;
     void prepare_sleep() override;
+    void set_power_save(bool off) override;
     void set_contrast(uint8_t value) override;
     void set_color(uint8_t color) override;
     void draw_pixel(int x, int y) override;

@@ -141,6 +141,11 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   so don't go slower or quick taps get missed. Anything a person does should
   call `note_activity()`. Auto-sleep defaults to 30 min on battery and is
   held off while a phone is connected.
+- Screen off (`scr_off`, `set:so`) is checked in `Application::tick` before
+  the notice overlay: the panel goes to power save (`set_power_save`), the
+  IMU is suspended and the tick returns early, with BLE left alone.
+  `notify:` commands and `clock:sync=` don't call `note_activity()`, so a
+  notice lights the screen only while it shows.
 - The battery gauge reports 0-4 bars from voltage alone, with hysteresis and
   three-reading confirmation (`battery_service.cpp`). The ADC behind the
   divider is only good to 100-200 mV, so don't bring back a percentage.

@@ -80,6 +80,7 @@ Common keys:
 - `td` touch hold ms
 - `bi`, `gs`, `os`, `ss`
 - `tr` transition style (0 auto, 1 morph, 2 slide, 3 turn, 4 wipe), `dp` 3D depth 0-100, `ee` eye side edges when the head turns (0 off, 1 dotted, 2 solid; NVS `ee`)
+- `st` auto-sleep minutes (see `sleep:timer=`), `so` screen-off minutes (see `set:so=`)
 
 Hardware is not a setting. Pins, the panel type, touch mode, buzzer, power rail and battery are
 fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device stores its board id
@@ -161,6 +162,7 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 - `tw:` -> touch wake status
 - `sleep` / `sleep:now` -> enters deep sleep immediately (returns `sleep:ok`, or `sleep:unavailable` if the board lacks a touch wake pin or power rail)
 - `sleep:timer=<0-120>` (or `set:st=<0-120>`) -> battery-saver auto-sleep inactivity timer in minutes (`0` = off; persisted in NVS). Until set, battery boards default to `30` and USB boards to `0`. Touch, gestures and app commands (not the `s:`/`bat` polls) count as activity, and the timer doesn't run while a phone is connected.
+- `set:so=<0-60>` -> screen off after this many minutes without activity (`0` = never, the default; NVS `scr_off`, sync `settings.so`). The OLED and the IMU power down while BLE stays connected and advertising. Touch and interactive app commands turn it back on; a `notify:` notice lights it only while the notice shows. `notify:` and the app's `clock:sync=` don't count as activity.
 
 ## Shuffle
 

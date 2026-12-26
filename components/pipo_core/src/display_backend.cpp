@@ -87,6 +87,12 @@ void U8g2DisplayBackend::prepare_sleep() {
     }
 }
 
+void U8g2DisplayBackend::set_power_save(bool off) {
+    if (handle_ != nullptr) {
+        u8g2_SetPowerSave(handle_, off ? 1 : 0);
+    }
+}
+
 int U8g2DisplayBackend::width() const { return width_; }
 int U8g2DisplayBackend::height() const { return height_; }
 void U8g2DisplayBackend::clear() { u8g2_ClearBuffer(handle_); }

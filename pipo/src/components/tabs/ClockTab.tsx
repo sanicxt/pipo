@@ -8,6 +8,7 @@ import {
   sendCommand,
   setClock24Hour,
   setClockEnabled,
+  setSettingsSo,
   setSettingsSt,
 } from '../../lib/device';
 import { useStore } from '../../lib/store';
@@ -40,6 +41,7 @@ function formatDeviceClock(totalSec: number, use24: boolean): string {
 }
 
 const BASE_SLEEP = [0, 5, 15, 30, 60];
+const BASE_SCREEN_OFF = [0, 1, 2, 5, 10];
 
 export function ClockTab() {
   const s = useStore(pipoStore);
@@ -59,6 +61,10 @@ export function ClockTab() {
   const sleepPresets = (BASE_SLEEP.includes(s.settings.st) ? BASE_SLEEP : [...BASE_SLEEP, s.settings.st].sort((a, b) => a - b)).map(
     (value) => ({ value, label: value === 0 ? 'Off' : `${value} min` }),
   );
+
+  const screenOffPresets = (
+    BASE_SCREEN_OFF.includes(s.settings.so) ? BASE_SCREEN_OFF : [...BASE_SCREEN_OFF, s.settings.so].sort((a, b) => a - b)
+  ).map((value) => ({ value, label: value === 0 ? 'Never' : `${value} min` }));
 
   let drift: number | null = null;
   if (s.connected) {
@@ -104,6 +110,14 @@ export function ClockTab() {
     if (bleState.connected) {
       await sendCommand(`set:st=${minutes}`);
       showToast(minutes === 0 ? 'Sleep timer off' : `Sleep after ${minutes} min`, 'info');
+    }
+  };
+
+  const setScreenOff = async (minutes: number) => {
+    setSettingsSo(minutes);
+    if (bleState.connected) {
+      await sendCommand(`set:so=${minutes}`);
+      showToast(minutes === 0 ? 'Screen stays on' : `Screen off after ${minutes} min`, 'info');
     }
   };
 
@@ -200,6 +214,19 @@ export function ClockTab() {
 
       <Section title="Sleep">
         <Card>
+          <text className="t-body bold ink">Screen off</text>
+          <text className="t-small muted" style={{ marginBottom: '12px' }}>
+            Turns the screen and motion sensor off after this long untouched. Bluetooth stays on, so
+            notifications still light it up. Tap Pipo's head to wake it.
+          </text>
+          <Segmented
+            options={screenOffPresets}
+            value={s.settings.so}
+            disabled={!s.connected}
+            onChange={(v) => void setScreenOff(v)}
+          />
+        </Card>
+        <Card style={{ marginTop: '12px' }}>
           <text className="t-body bold ink">Auto-sleep</text>
           <text className="t-small muted" style={{ marginBottom: '12px' }}>
             Deep sleep after this long without activity, to save battery. Tap Pipo's head to wake.

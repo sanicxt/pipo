@@ -159,7 +159,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
     const int bars = battery_ != nullptr ? battery_->bars() : -1;
     std::snprintf(
         buf, out.size(),
-        "{\"type\":\"sync\",\"fw\":\"%s\",\"face\":\"%s\",\"settings\":{\"ew\":%d,\"eh\":%d,\"es\":%d,\"er\":%d,\"mw\":%d,\"bi\":%d,\"gs\":%d,\"os\":%d,\"ss\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
+        "{\"type\":\"sync\",\"fw\":\"%s\",\"face\":\"%s\",\"settings\":{\"ew\":%d,\"eh\":%d,\"es\":%d,\"er\":%d,\"mw\":%d,\"bi\":%d,\"gs\":%d,\"os\":%d,\"ss\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"so\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
         "\"display\":{\"type\":\"%s\",\"addr\":\"0x%02X\"},"
         "\"state\":{\"shuf\":%d,\"mpu\":%d,\"clk\":%d},"
         "\"clock\":{\"on\":%d,\"tz\":%d,\"sec\":%u,\"fmt\":%d},"
@@ -179,6 +179,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         // Same default as Application: 30 min on a battery, never on USB.
         static_cast<unsigned>(preferences_.getUInt(
             "sleep_timer", runtime_config_ != nullptr && runtime_config_->has_battery ? 30 : 0)),
+        static_cast<unsigned>(preferences_.getUInt("scr_off", 0)),
         eyes_.transition_style(), static_cast<int>(eyes_.depth_amount() * 100.0f + 0.5f), eyes_.eye_edges(),
         display_config_.driver == PanelDriver::kSsd1306 ? "ssd1306" : "sh1106", display_config_.i2c_address,
         shuffle_.enabled() ? 1 : 0, mpu_verbose_ ? 1 : 0, clock_.enabled() ? 1 : 0,
@@ -299,6 +300,10 @@ std::string CommandRouter::handle_settings(const std::string& params, uint32_t n
         } else if (key == "st") {
             if (value >= 0 && value <= 120) {
                 preferences_.putUInt("sleep_timer", static_cast<uint32_t>(value));
+            }
+        } else if (key == "so") {
+            if (value >= 0 && value <= 60) {
+                preferences_.putUInt("scr_off", static_cast<uint32_t>(value));
             }
         }
     }

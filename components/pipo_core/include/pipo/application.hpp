@@ -82,6 +82,8 @@ private:
   uint32_t sleep_requested_at_ms_ = 0;
   uint32_t ble_win_setting_ms_ = 0;
   uint32_t sleep_timer_setting_ = 0;
+  uint32_t screen_off_minutes_ = 0;  // 0 = never
+  bool screen_off_ = false;
   uint32_t sleep_timer_deadline_ms_ = 0;
   uint32_t last_activity_ms_ = 0;
   uint32_t last_app_command_ms_ = 0;

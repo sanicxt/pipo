@@ -200,6 +200,7 @@ export const pipoStore = createReactiveStore({
     ct: 127,
     nd: 5000,
     st: 0,
+    so: 0,
     wifiMode: 0,
   },
   display: {
@@ -436,6 +437,7 @@ export function setSettingsEe(val: number) { bleState.settings.ee = val; }
 export function setSettingsCt(val: number) { bleState.settings.ct = val; }
 export function setSettingsNd(val: number) { bleState.settings.nd = val; }
 export function setSettingsSt(val: number) { bleState.settings.st = val; }
+export function setSettingsSo(val: number) { bleState.settings.so = val; }
 
 export async function saveWifiCredentials(ssid: string, pass: string) {
   await sendCommand(`wifi:ssid=${ssid}`);
