@@ -198,7 +198,6 @@ export class MockBleTransport implements BleTransport {
   private subscribers = new Map<string, (bytes: Uint8Array) => void>();
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
   private calTimer: ReturnType<typeof setTimeout> | null = null;
-  private otaExpectedPackets = 0;
   private otaPacketsSeen = 0;
   private mockState = {
     name: 'Pipo-Desk',
@@ -342,7 +341,8 @@ export class MockBleTransport implements BleTransport {
       const code = bytes[0];
       if (code === 0x01) {
         this.otaPacketsSeen = 0;
-        setTimeout(() => this.emitBytes(BLE_CONFIG.OTA_CONTROL_UUID, [0x02]), 40);
+        // Streaming ack, as current firmware: protocol 2, credit every 8, window 16.
+        setTimeout(() => this.emitBytes(BLE_CONFIG.OTA_CONTROL_UUID, [0x02, 2, 8, 16]), 40);
       } else if (code === 0x04) {
         setTimeout(() => this.emitBytes(BLE_CONFIG.OTA_CONTROL_UUID, [0x05]), 120);
       }
@@ -350,14 +350,13 @@ export class MockBleTransport implements BleTransport {
     }
 
     if (id === BLE_CONFIG.OTA_DATA_UUID.toLowerCase()) {
-      if (bytes.length === 8 && bytes[0] === 0x4c && bytes[1] === 0x52) {
-        const pktSize = bytes[2] | (bytes[3] << 8);
-        const total = bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24);
-        this.otaExpectedPackets = Math.ceil(total / Math.max(1, pktSize));
-      } else if (bytes.length > 2) {
+      const isMeta = bytes.length === 8 && bytes[0] === 0x4c && bytes[1] === 0x52;
+      if (!isMeta && bytes.length > 2) {
         this.otaPacketsSeen++;
-        if (this.otaPacketsSeen % 128 === 0 || this.otaPacketsSeen === this.otaExpectedPackets) {
-          setTimeout(() => this.emitBytes(BLE_CONFIG.OTA_CONTROL_UUID, [0x07]), 15);
+        const n = this.otaPacketsSeen;
+        if (n % 8 === 0) {
+          const credit = [0x07, n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff];
+          setTimeout(() => this.emitBytes(BLE_CONFIG.OTA_CONTROL_UUID, credit), 15);
         }
       }
       return;
@@ -431,7 +430,7 @@ export class MockBleTransport implements BleTransport {
           sec: clockSeconds,
           fmt: this.mockState.clockFmt,
         },
-        battery: { on: 1, mv: 3990, pct: 87 },
+        battery: { on: 1, mv: 3990, bars: 4, pct: 100 },
         hardware: {
           display: 0,
           gyro: 0,
@@ -439,6 +438,7 @@ export class MockBleTransport implements BleTransport {
           touch: 0,
           power: 0,
           battery: 0,
+          reset: 'power-on',
           props: {
             board: 'pipo-v1',
             panel: 'sh1106',
@@ -646,7 +646,7 @@ export class MockBleTransport implements BleTransport {
 
     if (cmd === 'bat') {
       setTimeout(
-        () => this.emitText(BLE_CONFIG.STATUS_CHAR_UUID, 'bat:87% mv=3990 pin=1'),
+        () => this.emitText(BLE_CONFIG.STATUS_CHAR_UUID, 'bat:4/4 mv=3990 pin=1'),
         30,
       );
       return;

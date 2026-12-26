@@ -27,6 +27,18 @@ constexpr uint32_t kOtaUiFrameMs = 33;
 constexpr uint32_t kBleWindowMinMs = 20000;
 constexpr uint32_t kBleWindowDefaultMs = 60000;
 constexpr uint32_t kTouchDetectWindowMs = 5000;
+// Battery saving (battery boards only, except the frame rate).
+constexpr uint32_t kFrameMs = 33;           // 30 FPS while something moves
+constexpr uint32_t kIdleFrameMs = 50;       // 20 FPS idle face; touch is polled per frame, so not slower
+constexpr uint32_t kClockFrameMs = 66;      // the clock redraws only on change
+constexpr uint32_t kBusyAfterActivityMs = 5000;  // full rate this long after activity
+constexpr uint32_t kDimAfterMs = 120000;    // dim the OLED after 2 min untouched
+constexpr uint32_t kQuietLinkAfterMs = 20000;    // slow the BLE link after 20 s without app commands
+constexpr uint32_t kDefaultSleepMinutes = 30;    // battery default for auto-sleep (0 = never)
+// Resting cell voltage below which WiFi is skipped (see set_power_check).
+constexpr int kWifiMinBatteryMv = 3500;
+// Resting cell voltage above which a brownout reset is treated as a one-off.
+constexpr int kHealthyBatteryMv = 3700;
 
 bool conflicts_with_display_i2c(int pin, const DisplayPanel &display) {
   return pin == display.sda_pin || pin == display.scl_pin;
@@ -71,6 +83,38 @@ void Application::open_ble_window(uint32_t now_ms, bool start_advertising) {
   }
 }
 
+void Application::note_activity(uint32_t now_ms) {
+  last_activity_ms_ = now_ms;
+  reset_sleep_timer(now_ms);
+}
+
+void Application::update_power_saving(uint32_t now_ms) {
+  // An OLED's current follows its brightness, so after a while untouched
+  // drop to a quarter; any activity brings the set brightness back.
+  const bool dim = config_.has_battery && !notif_.active && !menu_.is_open() &&
+                   now_ms - last_activity_ms_ >= kDimAfterMs;
+  if (dim != dimmed_ && display_) {
+    dimmed_ = dim;
+    const uint8_t contrast = static_cast<uint8_t>(preferences_.getUInt("disp_con", 0x7f));
+    display_->set_contrast(dim ? std::max<uint8_t>(1, contrast / 4) : contrast);
+  }
+
+  // While the app is open but quiet, a slower link lets the radio sleep.
+  if (config_.has_battery && ble_.connected()) {
+    ble_.set_link_quiet(now_ms - last_app_command_ms_ >= kQuietLinkAfterMs);
+  }
+
+  // Ticks wait longer when nothing moves, so the CPU light-sleeps more.
+  const bool busy = now_ms - last_activity_ms_ < kBusyAfterActivityMs ||
+                    now_ms - last_face_change_ms_ < kBusyAfterActivityMs ||
+                    (eyes_ && eyes_->animating()) || was_tilted_ || power_.is_pressed();
+  if (clock_.enabled() && !menu_.is_open()) {
+    frame_ms_ = kClockFrameMs;
+  } else {
+    frame_ms_ = busy || menu_.is_open() ? kFrameMs : kIdleFrameMs;
+  }
+}
+
 void Application::reset_sleep_timer(uint32_t now_ms) {
   sleep_timer_deadline_ms_ =
       sleep_timer_minutes_ > 0 ? now_ms + sleep_timer_minutes_ * 60000U : 0;
@@ -84,18 +128,6 @@ void Application::enter_sleep(uint32_t now_ms) {
     return;
   }
   sleep_requested_ = false;
-  battery_.prepare_sleep(now_ms);
-  if (battery_.consume_learning_dirty()) {
-    const auto& ls = battery_.learning_state();
-    preferences_.putUInt("bl_act", ls.active_s);
-    preferences_.putUInt("bl_cyc_s", ls.cycle_budget_s);
-    preferences_.putUInt("bl_pk", ls.peak_mv);
-    preferences_.putUInt("bl_last", ls.last_mv);
-    preferences_.putUInt("bl_max", ls.learned_max_mv);
-    preferences_.putUInt("bl_min", ls.learned_min_mv);
-    preferences_.putUInt("bl_cnt", ls.cycles);
-    preferences_.putUInt("bl_flg", ls.flags);
-  }
   if (display_ && eyes_) {
     bool was_shuffle = shuffle_.enabled();
     if (was_shuffle) shuffle_.set_enabled(false);
@@ -121,6 +153,7 @@ void Application::enter_sleep(uint32_t now_ms) {
 
     // If do_sleep returns, the sleep was aborted by user holding button too long!
     display_->set_contrast(contrast);
+    dimmed_ = false;
     if (was_shuffle) shuffle_.set_enabled(true);
     eyes_->reset_emotions();
     reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
@@ -386,22 +419,10 @@ esp_err_t Application::start() {
   battery_.set_show_on_clock(config_.show_battery_on_clock);
   battery_.set_calibration(preferences_.getFloat("bat_gain", 1.0f),
                            preferences_.getFloat("bat_off", 0.0f));
-  {
-    BatteryService::LearningState ls;
-    ls.active_s = preferences_.getUInt("bl_act", 0);
-    ls.cycle_budget_s = preferences_.getUInt("bl_cyc_s", 0);
-    ls.peak_mv = static_cast<uint16_t>(preferences_.getUInt("bl_pk", 0));
-    ls.last_mv = static_cast<uint16_t>(preferences_.getUInt("bl_last", 0));
-    ls.learned_max_mv = static_cast<uint16_t>(preferences_.getUInt("bl_max", 4180));
-    ls.learned_min_mv = static_cast<uint16_t>(preferences_.getUInt("bl_min", 3350));
-    ls.cycles = static_cast<uint8_t>(preferences_.getUInt("bl_cnt", 0));
-    ls.flags = static_cast<uint8_t>(preferences_.getUInt("bl_flg", 0));
-    battery_.load_learning(ls);
-  }
   // After the rail settles, so the first reading is not taken on a sagging supply.
   if (config_.has_battery_gauge &&
       battery_.begin(config_.battery_adc_pin, config_.battery_divider_ratio)) {
-    hw_.battery = battery_.percent() >= 0 ? HwState::kPresent : HwState::kProbeFailed;
+    hw_.battery = battery_.bars() >= 0 ? HwState::kPresent : HwState::kProbeFailed;
   }
 
   // Safe mode has no display pins, so it must not touch I2C at all.
@@ -421,6 +442,32 @@ esp_err_t Application::start() {
     display_->init(config_.display);
   }
   hw_.display = display_ok ? HwState::kPresent : HwState::kProbeFailed;
+
+  // A brownout on a battery means the cell couldn't feed the radio. Booting
+  // straight back into BLE (RF calibration, then advertising) browns out
+  // again and loops until the cell is flat, so say so and sleep; a touch
+  // wakes Pipo for another try. A gauge that reads a healthy cell means the
+  // dip was a one-off, so boot normally then.
+  if (config_.has_battery && esp_reset_reason() == ESP_RST_BROWNOUT && power_.can_deep_sleep()) {
+    const int mv = battery_.enabled() ? battery_.millivolts() : 0;
+    if (mv == 0 || mv < kHealthyBatteryMv) {
+      ESP_LOGW(kTag, "brownout reset on battery (%d mV): sleeping until touched", mv);
+      if (display_ok) {
+        display_->clear();
+        display_->set_font_small();
+        const char* l1 = "low power";
+        const char* l2 = "charge me, then tap";
+        display_->draw_text((display_->width() - display_->text_width(l1)) / 2, 28, l1);
+        display_->draw_text((display_->width() - display_->text_width(l2)) / 2, 44, l2);
+        display_->send_buffer();
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        display_->clear();
+        display_->send_buffer();
+        display_->prepare_sleep();
+      }
+      power_.do_sleep();  // returns only if the touch is held through it
+    }
+  }
 
   // Pipo wakes up on screen while the hardware comes up. boot_play() keeps
   // the eyes animating through what used to be plain delays.
@@ -570,11 +617,17 @@ esp_err_t Application::start() {
   }
 
   wifi_.init(preferences_);
+  // A low cell can't feed WiFi's TX bursts without browning out; without a
+  // gauge there is nothing to check, and the capped TX power has to do.
+  wifi_.set_power_check([this]() {
+    const int mv = battery_.enabled() ? battery_.millivolts() : 0;
+    return mv == 0 || mv >= kWifiMinBatteryMv;
+  });
   wifi_.set_time_callback([this](uint64_t epoch_ms) {
     clock_.set_from_epoch_ms(epoch_ms, static_cast<int16_t>(preferences_.getInt("clk_tz", 0)));
   });
 
-  if (wifi_mode == "on" && wifi_.configured()) {
+  if (wifi_mode == "on" && wifi_.configured() && wifi_.power_ok()) {
     boot_ui.set(85, "what time is it?", ui::BootMood::kAwake);
     boot_play(100);
     const bool wifi_ok = wifi_.sync_blocking(20000);
@@ -599,7 +652,7 @@ esp_err_t Application::start() {
   was_clock_enabled_ = clock_.enabled();
 
   // Sync both fields so the first tick does not overwrite the NVS value with 0.
-  sleep_timer_minutes_ = preferences_.getUInt("sleep_timer", 0);
+  sleep_timer_minutes_ = preferences_.getUInt("sleep_timer", config_.has_battery ? kDefaultSleepMinutes : 0);
   sleep_timer_setting_ = sleep_timer_minutes_;
   reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
 
@@ -625,6 +678,7 @@ esp_err_t Application::start() {
   });
 
   const std::string ble_name = preferences_.getString("ble_name", "Pipo");
+  ble_.set_low_power_radio(config_.has_battery);
   ESP_ERROR_CHECK(ble_.start(ble_name, [this](const std::string &cmd) {
     constexpr size_t kMaxQueued = 16;
     std::lock_guard<std::mutex> lock(cmd_mutex_);
@@ -650,34 +704,26 @@ void Application::run_queued_commands(uint32_t now_ms) {
   for (const std::string &cmd : batch) {
     const std::string response = commands_->handle(cmd, now_ms);
     if (!response.empty()) ble_.notify_status(response);
-    // Count interactive BLE commands as user activity for battery-saver auto-sleep.
+    // Interactive commands are activity (undim, sleep timer, frame rate);
+    // the app's status polls are not.
     if (cmd != "s:" && cmd != "bat" && cmd != "bat:" && cmd != "gcal:status") {
-      reset_sleep_timer(now_ms);
+      note_activity(now_ms);
+      last_app_command_ms_ = now_ms;
     }
   }
 }
 
 void Application::tick() {
   uint32_t now_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
+  frame_ms_ = kFrameMs;  // screens that return early (OTA, notices) animate at full rate
   ble_.poll();
   run_queued_commands(now_ms);
   battery_.poll(now_ms);
-  if (battery_.consume_learning_dirty()) {
-    const auto& ls = battery_.learning_state();
-    preferences_.putUInt("bl_act", ls.active_s);
-    preferences_.putUInt("bl_cyc_s", ls.cycle_budget_s);
-    preferences_.putUInt("bl_pk", ls.peak_mv);
-    preferences_.putUInt("bl_last", ls.last_mv);
-    preferences_.putUInt("bl_max", ls.learned_max_mv);
-    preferences_.putUInt("bl_min", ls.learned_min_mv);
-    preferences_.putUInt("bl_cnt", ls.cycles);
-    preferences_.putUInt("bl_flg", ls.flags);
-  }
   const bool ota_active = ble_.ota().in_progress() || ble_.ota().reboot_pending() || ble_.ota().error_pending();
   if (settings_dirty_) {
     settings_dirty_ = false;
     ble_win_setting_ms_ = std::max(kBleWindowMinMs, preferences_.getUInt("ble_win", kBleWindowDefaultMs));
-    sleep_timer_setting_ = preferences_.getUInt("sleep_timer", 0);
+    sleep_timer_setting_ = preferences_.getUInt("sleep_timer", config_.has_battery ? kDefaultSleepMinutes : 0);
   }
 
   if (ble_window_open_) {
@@ -707,6 +753,10 @@ void Application::tick() {
   if (was_ble_connected_ && !ble_connected && !ota_active) {
     open_ble_window(now_ms, true);
   }
+  if (ble_connected != was_ble_connected_) last_app_command_ms_ = now_ms;
+  // A connected phone (the Android app forwarding notifications) keeps Pipo
+  // awake; the countdown starts over once it leaves.
+  if (ble_connected) reset_sleep_timer(now_ms);
   was_ble_connected_ = ble_connected;
 
   // --- OTA Priority Bypass ---
@@ -759,8 +809,8 @@ void Application::tick() {
   }
 
   ButtonEvent btn = power_.poll(now_ms);
-  if (btn != ButtonEvent::kNone) {
-    reset_sleep_timer(now_ms);
+  if (btn != ButtonEvent::kNone || power_.is_pressed()) {
+    note_activity(now_ms);
   }
   if (btn == ButtonEvent::kShortPress) {
     if (now_ms - last_short_press_ms_ < kDoubleTapThresholdMs) {
@@ -802,6 +852,7 @@ void Application::tick() {
 
   // --- Notification Overlay Bypass ---
   if (notif_.active) {
+    update_power_saving(now_ms);  // undims for the notice before the early return
     if (notif_.expired(now_ms)) {
       notif_.dismiss();
     } else {
@@ -920,7 +971,10 @@ void Application::tick() {
     gesture_.set_menu_hold_ms(power_.hold_ms());
     const std::string gesture_cmd = gesture_.poll(now_ms, power_.is_pressed());
     const std::string gesture_name = gesture_.take_event();
-    if (!gesture_name.empty()) ble_.notify_gesture(gesture_name);
+    if (!gesture_name.empty()) {
+      note_activity(now_ms);
+      ble_.notify_gesture(gesture_name);
+    }
     const std::string gesture_debug = gesture_.take_debug();
     if (!gesture_debug.empty() && ble_.connected()) ble_.notify_status(gesture_debug);
     if (!gesture_cmd.empty() && !clock_.enabled() && !menu_.is_open()) {
@@ -966,6 +1020,7 @@ void Application::tick() {
   // harmless: the app already shows what it sent.
   if (commands_->face() != notified_face_) {
     notified_face_ = commands_->face();
+    last_face_change_ms_ = now_ms;
     if (ble_.connected()) ble_.notify_status("face=" + notified_face_);
   }
 
@@ -997,11 +1052,12 @@ void Application::tick() {
     display_->send_buffer();
   } else if (!gesture_.calibrating()) {
     if (is_clock_enabled) {
-      clock_.draw(*display_, ble_.connected(), battery_.clock_percent());
+      clock_.draw(*display_, ble_.connected(), battery_.clock_bars());
     } else {
       eyes_->update(now_ms);
     }
   }
+  update_power_saving(now_ms);
 }
 
 } // namespace pipo

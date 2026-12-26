@@ -76,11 +76,11 @@ void menu(SimDisplayBackend& d) {
 void clock(SimDisplayBackend& d) {
     struct Case { int h, m; bool h24; int bat; bool ble; bool has_time; };
     const Case cases[] = {
-        {14, 37, true, 76, true, true},   // afternoon
-        {9, 5, false, 100, false, true},  // 12 h
-        {12, 0, true, 54, true, true},    // noon
-        {16, 20, true, 9, true, true},    // low battery
-        {23, 48, true, 40, false, true},  // no link
+        {14, 37, true, 3, true, true},    // afternoon
+        {9, 5, false, 4, false, true},    // 12 h
+        {12, 0, true, 2, true, true},     // noon
+        {16, 20, true, 0, true, true},    // empty battery
+        {23, 48, true, 1, false, true},   // no link
         {0, 0, true, -1, false, false},   // no time yet, no battery
     };
     for (const Case& c : cases) {
@@ -94,7 +94,7 @@ void clock(SimDisplayBackend& d) {
             v.weekday = 1;
             v.month = 11;
             v.mday = 14;
-            v.battery_pct = c.bat;
+            v.battery_bars = c.bat;
             v.ble_connected = c.ble;
             ui::draw_clock(d, v);
         }

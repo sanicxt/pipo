@@ -10,7 +10,6 @@ namespace pipo {
 namespace {
 
 static const char* kTag = "pipo_ota";
-static constexpr uint32_t kCreditBatch = 128;
 static constexpr uint8_t kMetaMagic0 = 0x4c; // 'L'
 static constexpr uint8_t kMetaMagic1 = 0x52; // 'R'
 
@@ -21,8 +20,6 @@ void OtaService::reset() {
         esp_ota_abort(ota_handle_);
     }
     in_progress_ = false;
-    control_notify_pending_ = false;
-    control_notify_code_ = kCtrlNop;
     reboot_pending_ = false;
     packet_size_ = 0;
     packets_rx_ = 0;
@@ -65,6 +62,16 @@ uint8_t OtaService::handle_control_write(uint8_t opcode) {
 
     if (opcode == kCtrlDone) {
         if (!in_progress_) {
+            return kCtrlDoneNak;
+        }
+
+        // Packets written without response can be lost on the phone or in
+        // a full host queue; a short image would otherwise only show up
+        // as a failed hash.
+        if (transfer_size_hint_ > 0 && bytes_rx_ != transfer_size_hint_) {
+            ESP_LOGW(kTag, "OTA size mismatch: rx=%u, expected=%u",
+                     (unsigned)bytes_rx_, (unsigned)transfer_size_hint_);
+            set_error("Missing data!");
             return kCtrlDoneNak;
         }
 
@@ -129,6 +136,16 @@ uint8_t OtaService::handle_data_write(const uint8_t* data, size_t len) {
         return kCtrlDoneNak;
     }
 
+    // Every packet but the last is full size, so a shorter one was cut by
+    // the sender (an over-MTU write without response) and the image is lost.
+    const bool last = transfer_size_hint_ > 0 && bytes_rx_ + len == transfer_size_hint_;
+    if (packet_size_ > 0 && transfer_size_hint_ > 0 && len != packet_size_ && !last) {
+        ESP_LOGW(kTag, "OTA packet %u is %zu bytes, expected %u",
+                 (unsigned)packets_rx_, len, (unsigned)packet_size_);
+        set_error("Bad packet size!");
+        return kCtrlDoneNak;
+    }
+
     const esp_err_t err = esp_ota_write(ota_handle_, data, len);
     if (err != ESP_OK) {
         ESP_LOGW(kTag, "esp_ota_write failed: %s", esp_err_to_name(err));
@@ -139,12 +156,25 @@ uint8_t OtaService::handle_data_write(const uint8_t* data, size_t len) {
     packets_rx_++;
     bytes_rx_ += static_cast<uint32_t>(len);
 
-    if ((packets_rx_ % kCreditBatch) == 0) {
-        control_notify_pending_ = true;
-        control_notify_code_ = kCtrlCredit;
-    }
+    // Written to flash, so the app may send another batch.
+    return (packets_rx_ % kCreditBatch) == 0 ? kCtrlCredit : kCtrlNop;
+}
 
-    return kCtrlNop;
+size_t OtaService::request_ack_payload(uint8_t (&out)[kAckSize]) const {
+    out[0] = kCtrlRequestAck;
+    out[1] = kStreamProtocol;
+    out[2] = kCreditBatch;
+    out[3] = kStreamWindow;
+    return kAckSize;
+}
+
+size_t OtaService::credit_payload(uint8_t (&out)[kCreditSize]) const {
+    out[0] = kCtrlCredit;
+    out[1] = static_cast<uint8_t>(packets_rx_);
+    out[2] = static_cast<uint8_t>(packets_rx_ >> 8);
+    out[3] = static_cast<uint8_t>(packets_rx_ >> 16);
+    out[4] = static_cast<uint8_t>(packets_rx_ >> 24);
+    return kCreditSize;
 }
 
 void OtaService::poll() {

@@ -33,6 +33,9 @@ class WifiTimeSyncService {
   void set_time_callback(std::function<void(uint64_t epoch_ms)> cb);
   bool scan_aps(uint32_t timeout_ms, std::vector<WifiApInfo>& out);
   void scan_async(std::function<void(const std::vector<WifiApInfo>&)> on_done);
+  // Asked before the radio starts; false (battery too low) skips WiFi.
+  void set_power_check(std::function<bool()> check) { power_ok_ = std::move(check); }
+  bool power_ok() const { return !power_ok_ || power_ok_(); }
 
  private:
   bool bring_up();
@@ -44,6 +47,7 @@ class WifiTimeSyncService {
   std::string pass_;
   std::string last_status_;
   std::function<void(uint64_t)> on_time_;
+  std::function<bool()> power_ok_;
   bool syncing_ = false;
   esp_pm_lock_handle_t pm_lock_ = nullptr;
   esp_netif_t* netif_ = nullptr;

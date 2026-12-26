@@ -22,10 +22,10 @@ extern "C" void app_main(void) {
     }
 
     TickType_t xLastWakeTime = xTaskGetTickCount();
-    const TickType_t xFrequency = pdMS_TO_TICKS(33); // ~30 FPS (33ms)
 
     while (true) {
         app.tick();
-        vTaskDelayUntil(&xLastWakeTime, xFrequency);
+        // 30 FPS while anything moves, slower when idle (see frame_interval_ms).
+        vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(app.frame_interval_ms()));
     }
 }

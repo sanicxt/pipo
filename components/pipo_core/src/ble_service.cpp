@@ -119,28 +119,24 @@ int gatt_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_acce
         if (s_service && OS_MBUF_PKTLEN(ctxt->om) >= 1) {
             uint8_t opcode = 0;
             os_mbuf_copydata(ctxt->om, 0, 1, &opcode);
-            const uint8_t ack = s_service->ota_handle_control(opcode);
-            if (ack != OtaService::kCtrlNop) {
-                struct os_mbuf* om = ble_hs_mbuf_from_flat(&ack, 1);
-                ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om);
-            }
+            s_service->ota_notify_control(s_service->ota_handle_control(opcode));
         }
         return 0;
     }
 
     if (ble_uuid_cmp(uuid, &kOtaDataUuid.u) == 0 && ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
         if (s_service) {
+            // Only the NimBLE host task writes here, so one static buffer
+            // saves a heap allocation per packet during an update.
+            static uint8_t packet[BLE_ATT_ATTR_MAX_LEN];
             const size_t len = OS_MBUF_PKTLEN(ctxt->om);
-            std::string payload;
-            payload.resize(len);
+            if (len > sizeof(packet)) {
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
             if (len > 0) {
-                os_mbuf_copydata(ctxt->om, 0, len, payload.data());
+                os_mbuf_copydata(ctxt->om, 0, len, packet);
             }
-            const uint8_t code = s_service->ota_handle_data(reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
-            if (code != OtaService::kCtrlNop) {
-                struct os_mbuf* om = ble_hs_mbuf_from_flat(&code, 1);
-                ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om);
-            }
+            s_service->ota_notify_control(s_service->ota_handle_data(packet, len));
         }
         return 0;
     }
@@ -245,11 +241,13 @@ esp_err_t BleService::start(const std::string& device_name, CommandHandler handl
         notify_mutex_ = xSemaphoreCreateMutex();
     }
     ESP_ERROR_CHECK(nimble_port_init());
-    // One step below the +9 dBm default: plenty for a desk, less current
-    // on every packet.
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P6);
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P6);
-    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, ESP_PWR_LVL_P6);
+    // Below the +9 dBm default: plenty for a desk, less current on every
+    // packet. On a battery 0 dBm (still a room's reach) keeps the radio's
+    // bursts from browning out a weak cell.
+    const esp_power_level_t level = low_power_radio_ ? ESP_PWR_LVL_N0 : ESP_PWR_LVL_P6;
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, level);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, level);
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_SCAN, level);
     ble_att_set_preferred_mtu(BLE_ATT_MTU_MAX);
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb = on_sync;
@@ -294,23 +292,6 @@ void BleService::poll() {
         esp_timer_get_time() - s_conn_started_us >= kIdleParamsDelayUs) {
         s_idle_params_sent = true;
         restore_connection_params();
-    }
-    if (connected_ && ota_.control_notify_pending()) {
-        const uint8_t code = ota_.control_notify_code();
-        if (s_ota_control_handle != 0) {
-            bool success = false;
-            for (int i = 0; i < 3; i++) {
-                struct os_mbuf* om = ble_hs_mbuf_from_flat(&code, 1);
-                if (ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om) == 0) {
-                    success = true;
-                    break;
-                }
-                vTaskDelay(pdMS_TO_TICKS(2));
-            }
-            if (success) {
-                ota_.consume_control_notify();
-            }
-        }
     }
 }
 
@@ -358,6 +339,7 @@ void BleService::notify_gesture(const std::string& gesture) {
 
 void BleService::on_connected(uint16_t conn_handle) {
     connected_ = conn_handle != BLE_HS_CONN_HANDLE_NONE;
+    link_quiet_ = false;
 }
 
 void BleService::on_disconnected() {
@@ -390,6 +372,26 @@ void BleService::restore_connection_params() {
     ble_gap_update_params(s_conn_handle, &params);
 }
 
+void BleService::set_link_quiet(bool quiet) {
+    if (quiet == link_quiet_ || !connected_ || !s_idle_params_sent || ota_.in_progress()) return;
+    link_quiet_ = quiet;
+    if (!quiet) {
+        restore_connection_params();
+        return;
+    }
+    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) return;
+    struct ble_gap_upd_params params = {};
+    // 90-120 ms and up to 4 skipped events: the radio wakes about every
+    // half second. A write from the app then waits up to ~0.6 s, and the
+    // first command switches back to the normal link.
+    // Timeout 6 s > 2 x (1 + latency) x interval.
+    params.itvl_min = 72;
+    params.itvl_max = 96;
+    params.latency = 4;
+    params.supervision_timeout = 600;
+    ble_gap_update_params(s_conn_handle, &params);
+}
+
 uint8_t BleService::ota_handle_control(uint8_t opcode) {
     const uint8_t code = ota_.handle_control_write(opcode);
     if (code == OtaService::kCtrlRequestAck) {
@@ -404,16 +406,23 @@ uint8_t BleService::ota_handle_data(const uint8_t* data, size_t len) {
     return ota_.handle_data_write(data, len);
 }
 
-bool BleService::ota_has_pending_notify() const {
-    return ota_.control_notify_pending();
-}
-
-uint8_t BleService::ota_pending_notify_code() const {
-    return ota_.control_notify_code();
-}
-
-void BleService::ota_consume_pending_notify() {
-    ota_.consume_control_notify();
+void BleService::ota_notify_control(uint8_t code) const {
+    if (code == OtaService::kCtrlNop || s_ota_control_handle == 0) {
+        return;
+    }
+    uint8_t buf[OtaService::kCreditSize] = {code};
+    size_t len = 1;
+    if (code == OtaService::kCtrlRequestAck) {
+        uint8_t ack[OtaService::kAckSize];
+        len = ota_.request_ack_payload(ack);
+        std::copy(ack, ack + len, buf);
+    } else if (code == OtaService::kCtrlCredit) {
+        len = ota_.credit_payload(buf);
+    }
+    struct os_mbuf* om = ble_hs_mbuf_from_flat(buf, len);
+    if (om != nullptr) {
+        ble_gatts_notify_custom(s_conn_handle, s_ota_control_handle, om);
+    }
 }
 
 std::string BleService::handle_command(const std::string& command) const {

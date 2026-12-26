@@ -8,7 +8,7 @@
   <p>
     <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square" alt="License: GPL v3" /></a>
     <img src="https://img.shields.io/badge/MCU-ESP32--C3-00979D.svg?style=flat-square" alt="ESP32-C3" />
-    <img src="https://img.shields.io/badge/Firmware-ESP--IDF_v6.0-E7352C.svg?style=flat-square" alt="ESP-IDF v6.0" />
+    <img src="https://img.shields.io/badge/Firmware-ESP--IDF_v6.1-E7352C.svg?style=flat-square" alt="ESP-IDF v6.1" />
     <img src="https://img.shields.io/badge/App-ReactLynx-FFC131.svg?style=flat-square" alt="ReactLynx" />
     <img src="https://img.shields.io/badge/Runtime-Bun-14151a.svg?style=flat-square" alt="Bun" />
   </p>
@@ -29,7 +29,7 @@
 - **IMU & touch gestures** — Eight gestures from the MPU6050/MPU6500 (auto-detected at `0x68`/`0x69`) and the touch sensor, alone or fused: pat, double tap, shake, swipe, pickup, knock, flip and hug. Per-gesture action mapping, live sensitivity tuning, and guided calibration.
 - **Cross-platform companion app (`pipo/`)** — One ReactLynx codebase targeting **Web Bluetooth (GitHub Pages)** and an **Android APK** with a pixel-exact 128×64 mirror powered by a TypeScript port of the firmware's 3D face engine.
 - **Android notification forwarding** — Built-in Android `NotificationListenerService` forwards messages, incoming calls, call-end dismissals, and calendar alerts directly to Pipo's OLED overlay with app icons.
-- **Battery-smart ESP-IDF v6 firmware** — 80 MHz auto light sleep on LiPo, dirty-rect OLED updates, PNP power-rail cutoff in deep sleep, touch-to-wake, Wi-Fi NTP clock sync, passive buzzer melodies, and BLE OTA firmware updates.
+- **Battery-smart ESP-IDF v6 firmware** — 80 MHz auto light sleep on LiPo, dirty-rect OLED updates, PNP power-rail cutoff in deep sleep, touch-to-wake, a 4-bar battery gauge, radio power kept low on battery so a small cell doesn't brown out, Wi-Fi NTP clock sync, passive buzzer melodies, and streamed BLE OTA firmware updates.
 
 ---
 
@@ -48,7 +48,7 @@ A companion app built with **ReactLynx** ([Lynx](https://lynxjs.org)), **Rspeedy
 - **Face** — Live pixel-exact 3D OLED mirror (drag to look around, double-tap to blink, long-press to browse all expressions), quick actions, mouth animations, breathing, and mood shuffle.
 - **Moves** — Toggle gesture matching and inverted mount, remap every gesture to a reaction, tune confidence/cooldown/thresholds, and run guided calibration.
 - **Clock** — Live drift indicator against your phone or computer clock, one-tap sync, `12h`/`24h` toggle, and sleep timer presets.
-- **Device** — 3D eye shape & transition presets with live mirror preview, read-only OLED panel info with brightness & test pattern, Android notification forwarding controls, device name & BLE window, Wi-Fi NTP sync, battery voltage/percentage readout, read-only board profile inspector, BLE OTA updates, and theme switcher (`System` / `Light` / `Dark`).
+- **Device** — 3D eye shape & transition presets with live mirror preview, read-only OLED panel info with brightness & test pattern, Android notification forwarding controls, device name & BLE window, Wi-Fi NTP sync, battery voltage and level (4 bars) readout, read-only board profile inspector, BLE OTA updates, and theme switcher (`System` / `Light` / `Dark`).
 
 ### Quick start
 
@@ -82,13 +82,13 @@ After installing on Android (minSdk 24 / Android 7.0+):
 
 | Component | Part | Notes |
 | --- | --- | --- |
-| MCU | ESP32-C3 | Native ESP-IDF v6.0 |
+| MCU | ESP32-C3 | Native ESP-IDF v6.1 |
 | Display | SH1106 or SSD1306 128×64 I²C OLED | Address `0x3C` |
 | IMU | MPU6050 / MPU6500 | Auto-detected at `0x68` or `0x69` |
 | Touch | TTP223 capacitive sensor | Wake source (RTC pin GPIO0–5) |
 | Optional | PNP transistor (e.g. 2N3906) | Cuts OLED/IMU rail in deep sleep |
 | Optional | Passive buzzer | UI tones and melodies |
-| Optional | LiPo cell + charger + 2 × 220 kΩ divider | Battery percentage and voltage |
+| Optional | LiPo cell + charger + 2 × 220 kΩ divider | Battery level (4 bars) and voltage |
 
 ### Default wiring (`pipo-v1`)
 
@@ -118,6 +118,20 @@ flowchart TD
     ESP -- "GPIO4" --> BUZ["Passive buzzer"]
     BAT["LiPo cell"] --> DIV["220k / 220k divider"] -- "GPIO1" --> ESP
 ```
+
+### Battery & power
+
+- **Level in bars, not percent.** The gauge reads the cell through the 220 kΩ divider on the ESP32-C3's ADC while Pipo draws current, which is only good to 100–200 mV, so Pipo shows 0–4 bars (from 3.55 / 3.70 / 3.80 / 3.95 V). A bar changes only after three readings in a row past its threshold, so it doesn't flicker.
+- **Charging.** The TP4056 holds the cell at 4.2 V for the last part of the charge, so Pipo shows full before the cell is; the charger's blue/green LED is the real "full".
+- **Radio power on battery.** Wi-Fi transmits at 8.5 dBm and BLE at 0 dBm (+6 dBm on USB). With a gauge, Wi-Fi is skipped below 3.5 V.
+- **Idle saving on battery.** After 2 minutes without a touch, gesture or app command the OLED dims to a quarter of its brightness; while the app is connected but quiet for 20 s the BLE link slows down (the first tap after that can take about half a second); and after 30 minutes untouched with no phone connected Pipo goes to deep sleep (**Clock → Auto-sleep**, `0` turns it off). On any board the face renders at 30 fps only while something moves, 20 fps when idle and 15 fps on the clock, so the CPU light-sleeps more.
+- **Brownouts.** If the supply dips below the chip's brownout level (about 2.5 V), the ESP32-C3 restarts. On a battery Pipo then shows "low power, charge me" and sleeps until tapped instead of looping (unless the gauge reads a healthy cell, 3.7 V or more). **Device → Hardware → Last restart** in the app says why Pipo last restarted.
+
+If Pipo restarts on Wi-Fi or Bluetooth and Last restart says *Power dip (brownout)*:
+
+1. Run it on USB with the cell unplugged. If the restarts stop, it's the cell: a charged cell should read 4.15–4.2 V and drop less than about 0.3 V under load; a worn one sags far more.
+2. Add a 220–1000 µF capacitor across 3.3 V and GND next to the ESP32.
+3. Check the board's regulator: the tiny `662K` regulators on mini ESP32-C3 boards only manage about 200 mA, and Wi-Fi bursts need more.
 
 ### Board profiles & custom hardware
 
@@ -152,15 +166,15 @@ To build for custom wiring:
 
 ---
 
-## Build & Flash Firmware (ESP-IDF v6)
+## Build & Flash Firmware (ESP-IDF v6.1)
 
 ```bash
-source ~/.espressif/v6.0.2/esp-idf/export.sh   # once per shell
+source ~/.espressif/tools/activate_idf_v6.1.1.sh   # once per shell (EIM install; or $IDF_PATH/export.sh)
 idf.py build
 idf.py flash monitor
 ```
 
-Managed dependencies are fetched automatically by the IDF Component Manager on first build. Put persistent configuration changes in `sdkconfig.defaults` rather than committing generated `sdkconfig`.
+Managed dependencies are fetched automatically by the IDF Component Manager on first build. `idf.py build` rewrites `sdkconfig`; put persistent configuration changes in `sdkconfig.defaults` and restore `sdkconfig` with `git checkout -- sdkconfig` after a build. After an ESP-IDF update, run `idf.py fullclean` once.
 
 ### Face Simulator (host)
 
@@ -174,8 +188,10 @@ tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/
 
 ### OTA Firmware Updates
 
-- Full-image `.bin` updates transferred over BLE using `writeValueWithResponse` for reliability.
 - Open **Device → Firmware update** in the app, pick an ESP32-C3 app `.bin` built from this repository (matching target and partition table), and wait for validation and reboot. Every GitHub Release has one: `pipo-<version>-esp32c3-ota.bin`.
+- The image is streamed as writes without response, paced by credits Pipo sends as it writes flash (details in [`API.md`](API.md#ota-notes)). Pipo rejects a lost or cut-short chunk, so a bad transfer fails instead of installing a broken image, and the old image keeps running.
+- Firmware from before streaming takes one chunk per round trip, so the first update onto it is slow; updates after that are fast.
+- On the web, chunks are 182 bytes until the browser reports the link's MTU (Chrome 160+); Android uses the negotiated MTU (up to 509-byte chunks).
 
 ---
 

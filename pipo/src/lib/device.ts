@@ -230,9 +230,13 @@ export const pipoStore = createReactiveStore({
     touch: -1,
     power: -1,
     battery: -1,
+    // Why Pipo last restarted (esp_reset_reason): 'brownout', 'crash', …
+    reset: '',
     props: null as HardwareProps | null,
   },
-  battery: { on: false, mv: 0, pct: -1 },
+  // bars: 0-4, -1 unknown. Bars rather than a percentage, since the ADC
+  // reading behind a resistor divider is only good to 100-200 mV.
+  battery: { on: false, mv: 0, bars: -1 },
   wifi: { ssid: '', status: '', pass: '' },
   wifiAps: [] as { ssid: string; rssi: number; auth: number }[],
   calPhase: 'idle' as 'idle' | 'wait' | 'capturing' | 'complete' | 'timeout',
@@ -263,6 +267,18 @@ export function logActivity(text: string, category: ActivityCategory) {
     { id: nextActivityId++, ts: Date.now(), text, category },
     ...bleState.activityLog,
   ].slice(0, 40);
+}
+
+const BATTERY_LABELS = ['Empty', 'Low', 'Half', 'Good', 'Full'];
+
+/** Word for a 0-4 bar level, '' when unknown. */
+export function batteryLabel(bars: number): string {
+  return BATTERY_LABELS[bars] ?? '';
+}
+
+/** Older firmware reports a percentage; map it onto the 0-4 bars. */
+function barsFromPct(pct: number): number {
+  return pct < 0 ? -1 : Math.min(4, Math.round(pct / 25));
 }
 
 function capWord(s: string): string {
@@ -704,7 +720,8 @@ function applyStatusJson(data: any) {
     if (data.battery) {
       if ('on' in data.battery) bleState.battery.on = data.battery.on === 1;
       if ('mv' in data.battery) bleState.battery.mv = data.battery.mv;
-      if ('pct' in data.battery) bleState.battery.pct = data.battery.pct;
+      if ('bars' in data.battery) bleState.battery.bars = data.battery.bars;
+      else if ('pct' in data.battery) bleState.battery.bars = barsFromPct(data.battery.pct);
     }
     if (data.hardware) {
       if ('display' in data.hardware) bleState.hardware.display = data.hardware.display;
@@ -713,6 +730,7 @@ function applyStatusJson(data: any) {
       if ('touch' in data.hardware) bleState.hardware.touch = data.hardware.touch;
       if ('power' in data.hardware) bleState.hardware.power = data.hardware.power;
       if ('battery' in data.hardware) bleState.hardware.battery = data.hardware.battery;
+      if (typeof data.hardware.reset === 'string') bleState.hardware.reset = data.hardware.reset;
       if (data.hardware.props) bleState.hardware.props = data.hardware.props;
     }
     if (data.wifi) {
@@ -738,6 +756,7 @@ function applyStatusJson(data: any) {
     if ('touch' in data) bleState.hardware.touch = data.touch;
     if ('power' in data) bleState.hardware.power = data.power;
     if ('battery' in data) bleState.hardware.battery = data.battery;
+    if (typeof data.reset === 'string') bleState.hardware.reset = data.reset;
     if (data.props) bleState.hardware.props = data.props;
   }
 
@@ -802,13 +821,15 @@ function handleStatusBytes(bytes: Uint8Array) {
   const value = chunk;
   bleState.lastStatus = value;
 
-  if (value.startsWith('bat:')) {
+  // bat:cal replies carry a raw mV, not a level; leave the level alone.
+  if (value.startsWith('bat:') && !value.startsWith('bat:cal')) {
     const body = value.substring(4);
     bleState.battery.on = !body.startsWith('off');
     const mv = body.match(/mv=(\d+)/);
     bleState.battery.mv = mv ? parseInt(mv[1], 10) : 0;
-    const pct = body.match(/^(\d+)%/);
-    bleState.battery.pct = pct ? parseInt(pct[1], 10) : -1;
+    const bars = body.match(/^(\d)\/4/);
+    const pct = body.match(/^(\d+)%/); // firmware from before bars
+    bleState.battery.bars = bars ? parseInt(bars[1], 10) : pct ? barsFromPct(parseInt(pct[1], 10)) : -1;
     return;
   }
 
@@ -983,9 +1004,10 @@ function cleanup() {
     touch: -1,
     power: -1,
     battery: -1,
+    reset: '',
     props: null,
   };
-  bleState.battery = { on: false, mv: 0, pct: -1 };
+  bleState.battery = { on: false, mv: 0, bars: -1 };
   if (wasConnected) {
     haptic('heavy');
     logActivity('Disconnected', 'device');
@@ -1100,6 +1122,8 @@ const OTA_CTRL_REQUEST = new Uint8Array([0x01]);
 const OTA_CTRL_DONE = new Uint8Array([0x04]);
 const OTA_CTRL_REQUEST_ACK = 0x02;
 const OTA_CTRL_DONE_ACK = 0x05;
+const OTA_CTRL_DONE_NAK = 0x06;
+const OTA_CTRL_CREDIT = 0x07;
 
 export async function sendOTA(
   firmware: ArrayBuffer,
@@ -1127,12 +1151,19 @@ export async function sendOTA(
     aborted = true;
     rejectPending?.(new Error('Bluetooth disconnected during update'));
     rejectPending = null;
+    wakeStream?.();
   });
 
-  let resolveAck: ((val: number) => void) | null = null;
+  let resolveAck: ((val: Uint8Array) => void) | null = null;
 
-  const waitAck = (timeoutMs: number): Promise<number> =>
-    new Promise<number>((res, rej) => {
+  // Streaming state: credits report how many packets Pipo has written to
+  // flash; a done-nak mid-stream means it gave up.
+  let credited = 0;
+  let streamError = '';
+  let wakeStream: (() => void) | null = null;
+
+  const waitAck = (timeoutMs: number): Promise<Uint8Array> =>
+    new Promise<Uint8Array>((res, rej) => {
       if (aborted) return rej(new Error('disconnected'));
       resolveAck = res;
       rejectPending = rej;
@@ -1155,11 +1186,22 @@ export async function sendOTA(
     await transport.subscribe(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_CONTROL_UUID, (bytes) => {
       if (bytes.length === 0) return;
       const code = bytes[0];
+      // Credits never answer a request; older firmware sends them as one byte.
+      if (code === OTA_CTRL_CREDIT) {
+        if (bytes.length >= 5) {
+          credited = Math.max(credited, (bytes[1] | (bytes[2] << 8) | (bytes[3] << 16) | (bytes[4] << 24)) >>> 0);
+        }
+        wakeStream?.();
+        return;
+      }
       if (resolveAck) {
         const r = resolveAck;
         resolveAck = null;
         rejectPending = null;
-        r(code);
+        r(bytes);
+      } else if (code === OTA_CTRL_DONE_NAK) {
+        streamError = 'Pipo rejected a firmware chunk';
+        wakeStream?.();
       }
     });
 
@@ -1196,7 +1238,8 @@ export async function sendOTA(
       OTA_CTRL_REQUEST,
       true,
     );
-    const reqAck = await reqAckPromise;
+    const reqAckBytes = await reqAckPromise;
+    const reqAck = reqAckBytes[0];
 
     if (reqAck !== OTA_CTRL_REQUEST_ACK) {
       onProgress(0, `Update rejected (code ${reqAck}).`);
@@ -1211,11 +1254,33 @@ export async function sendOTA(
     let offset = 0;
     let packet = 0;
 
+    // Firmware that acks with protocol 2 takes writes without response,
+    // paced by credits; older firmware needs a response for every packet.
+    const streaming = reqAckBytes.length >= 4 && reqAckBytes[1] >= 2;
+    const window = streaming ? Math.max(1, reqAckBytes[3]) : 0;
+
+    const waitForCredit = () =>
+      new Promise<void>((res, rej) => {
+        const timer = setTimeout(() => {
+          wakeStream = null;
+          rej(new Error('Pipo stopped taking firmware'));
+        }, 10_000);
+        wakeStream = () => {
+          clearTimeout(timer);
+          wakeStream = null;
+          res();
+        };
+      });
+
     while (offset < total) {
       if (aborted) throw new Error('Bluetooth disconnected during update');
+      if (streamError) throw new Error(streamError);
+      if (streaming && packet - credited >= window) {
+        await waitForCredit();
+        continue;
+      }
       const slice = data.slice(offset, offset + packetSize);
-      // Use write-with-response to match firmware reliability fix and avoid dropped chunks.
-      await transport.write(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_DATA_UUID, slice, true);
+      await transport.write(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_DATA_UUID, slice, !streaming);
       offset += slice.byteLength;
       packet++;
 
@@ -1240,7 +1305,7 @@ export async function sendOTA(
     } catch {
       // Device may reboot before ATT write response arrives
     }
-    const doneAck = await doneAckPromise;
+    const doneAck = (await doneAckPromise)[0];
     await otaCleanup();
 
     if (doneAck === OTA_CTRL_DONE_ACK) {

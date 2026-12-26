@@ -53,6 +53,24 @@ std::string itos(long value) {
     return std::string(buf);
 }
 
+// Why the chip last restarted; "brownout" means the supply sagged (WiFi or
+// a weak cell), "crash" and "watchdog" point at the firmware.
+const char* reset_reason_name() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return "power-on";
+        case ESP_RST_SW: return "restart";
+        case ESP_RST_BROWNOUT: return "brownout";
+        case ESP_RST_PANIC: return "crash";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: return "watchdog";
+        case ESP_RST_DEEPSLEEP: return "wake";
+        case ESP_RST_EXT: return "reset pin";
+        case ESP_RST_USB: return "usb";
+        default: return "other";
+    }
+}
+
 int wifi_mode_int(const std::string& mode) {
     return mode == "on" ? 1 : 0;
 }
@@ -138,6 +156,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
     const std::string status_safe = json_escape(wifi_.last_status());
     // The app compares this with its latest GitHub release to offer updates.
     const std::string fw_safe = json_escape(esp_app_get_description()->version);
+    const int bars = battery_ != nullptr ? battery_->bars() : -1;
     std::snprintf(
         buf, out.size(),
         "{\"type\":\"sync\",\"fw\":\"%s\",\"face\":\"%s\",\"settings\":{\"ew\":%d,\"eh\":%d,\"es\":%d,\"er\":%d,\"mw\":%d,\"bi\":%d,\"gs\":%d,\"os\":%d,\"ss\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
@@ -147,8 +166,8 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         "\"shuffle\":{\"emin\":%u,\"emax\":%u,\"nmin\":%u,\"nmax\":%u},"
         "\"breathing\":{\"on\":%d,\"i\":\"%.2f\",\"s\":\"%.2f\"},"
         "\"ble\":{\"win\":%u},"
-        "\"battery\":{\"on\":%d,\"mv\":%d,\"pct\":%d},"
-        "\"gesture\":%s,\"hardware\":{\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,\"props\":%s},"
+        "\"battery\":{\"on\":%d,\"mv\":%d,\"bars\":%d,\"pct\":%d},"
+        "\"gesture\":%s,\"hardware\":{\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,\"reset\":\"%s\",\"props\":%s},"
         "\"wifi\":{\"ssid\":\"%s\",\"status\":\"%s\"}}",
         fw_safe.c_str(), face_.c_str(),
         eyes_.eye_width(), eyes_.eye_height(), eyes_.space_between(), eyes_.border_radius(), eyes_.mouth_width(),
@@ -157,7 +176,9 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         static_cast<unsigned>(power_.hold_ms()),
         static_cast<unsigned>(notif_duration_ms_),
         wifi_mode_int(preferences_.getString("wifi_mode", "off")),
-        static_cast<unsigned>(preferences_.getUInt("sleep_timer", 0)),
+        // Same default as Application: 30 min on a battery, never on USB.
+        static_cast<unsigned>(preferences_.getUInt(
+            "sleep_timer", runtime_config_ != nullptr && runtime_config_->has_battery ? 30 : 0)),
         eyes_.transition_style(), static_cast<int>(eyes_.depth_amount() * 100.0f + 0.5f), eyes_.eye_edges(),
         display_config_.driver == PanelDriver::kSsd1306 ? "ssd1306" : "sh1106", display_config_.i2c_address,
         shuffle_.enabled() ? 1 : 0, mpu_verbose_ ? 1 : 0, clock_.enabled() ? 1 : 0,
@@ -165,12 +186,14 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         static_cast<unsigned>(shuffle_.expr_min_ms() / 1000U), static_cast<unsigned>(shuffle_.expr_max_ms() / 1000U), static_cast<unsigned>(shuffle_.neutral_min_ms() / 1000U), static_cast<unsigned>(shuffle_.neutral_max_ms() / 1000U),
         eyes_.get_breathing_enabled() ? 1 : 0, eyes_.get_breathing_intensity(), eyes_.get_breathing_speed(),
         ble_window_ms,
-        battery_ != nullptr && battery_->enabled() ? 1 : 0, battery_ != nullptr ? battery_->millivolts() : 0, battery_ != nullptr ? battery_->percent() : -1,
+        battery_ != nullptr && battery_->enabled() ? 1 : 0, battery_ != nullptr ? battery_->millivolts() : 0, bars,
+        // pct = bars x 25 for apps from before bars.
+        bars >= 0 ? bars * 100 / BatteryService::kMaxBars : -1,
         gestures_.settings_json().c_str(),
         static_cast<int>(hw_.display), static_cast<int>(hw_.gyro),
         static_cast<int>(hw_.buzzer), static_cast<int>(hw_.touch),
         static_cast<int>(hw_.power), static_cast<int>(hw_.battery),
-        hw_props_json().c_str(),
+        reset_reason_name(), hw_props_json().c_str(),
         ssid_safe.c_str(), status_safe.c_str());
     out.resize(std::strlen(buf));
     return out;
@@ -200,13 +223,14 @@ std::string CommandRouter::hw_props_json() const {
 }
 
 std::string CommandRouter::hw_json() const {
-    char buf[512];
+    char buf[544];
     std::snprintf(buf, sizeof(buf),
-                  "{\"type\":\"hw\",\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,\"props\":%s}",
+                  "{\"type\":\"hw\",\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,"
+                  "\"reset\":\"%s\",\"props\":%s}",
                   static_cast<int>(hw_.display), static_cast<int>(hw_.gyro),
                   static_cast<int>(hw_.buzzer), static_cast<int>(hw_.touch),
                   static_cast<int>(hw_.power), static_cast<int>(hw_.battery),
-                  hw_props_json().c_str());
+                  reset_reason_name(), hw_props_json().c_str());
     return buf;
 }
 

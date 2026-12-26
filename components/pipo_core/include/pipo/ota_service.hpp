@@ -20,10 +20,25 @@ class OtaService {
     static constexpr uint8_t kCtrlDoneNak = 0x06;
     static constexpr uint8_t kCtrlCredit = 0x07;
 
+    // Streaming (protocol 2). The request ack is {kCtrlRequestAck,
+    // kStreamProtocol, kCreditBatch, kStreamWindow}: the app may then write
+    // without response, keeping at most kStreamWindow packets beyond the
+    // last credit. A credit is {kCtrlCredit, packets written, u32 LE},
+    // cumulative so a lost one cannot stall the app. Older apps read only
+    // the first byte and keep writing with response.
+    // The window stays small because esp_nimble_hci drops an incoming ACL
+    // packet after ~30 ms without a free host buffer, and the host task is
+    // busy in esp_ota_write (sector erases) while packets arrive. A credit
+    // every 8 full packets is about one 4 KB flash sector.
+    static constexpr uint8_t kStreamProtocol = 2;
+    static constexpr uint8_t kCreditBatch = 8;
+    static constexpr uint8_t kStreamWindow = 16;
+    static constexpr size_t kAckSize = 4;
+    static constexpr size_t kCreditSize = 5;
+    size_t request_ack_payload(uint8_t (&out)[kAckSize]) const;
+    size_t credit_payload(uint8_t (&out)[kCreditSize]) const;
+
     bool in_progress() const { return in_progress_; }
-    bool control_notify_pending() const { return control_notify_pending_; }
-    uint8_t control_notify_code() const { return control_notify_code_; }
-    void consume_control_notify() { control_notify_pending_ = false; }
     bool reboot_pending() const { return reboot_pending_; }
     bool error_pending() const;
     const char* error_message() const { return error_message_; }
@@ -43,8 +58,6 @@ class OtaService {
 
   private:
     bool in_progress_ = false;
-    bool control_notify_pending_ = false;
-    uint8_t control_notify_code_ = kCtrlNop;
     bool reboot_pending_ = false;
     uint16_t packet_size_ = 0;
     uint32_t packets_rx_ = 0;

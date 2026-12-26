@@ -160,7 +160,7 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 
 - `tw:` -> touch wake status
 - `sleep` / `sleep:now` -> enters deep sleep immediately (returns `sleep:ok`, or `sleep:unavailable` if the board lacks a touch wake pin or power rail)
-- `sleep:timer=<0-120>` (or `set:st=<0-120>`) -> battery-saver auto-sleep inactivity timer in minutes (`0` = off; persisted in NVS)
+- `sleep:timer=<0-120>` (or `set:st=<0-120>`) -> battery-saver auto-sleep inactivity timer in minutes (`0` = off; persisted in NVS). Until set, battery boards default to `30` and USB boards to `0`. Touch, gestures and app commands (not the `s:`/`bat` polls) count as activity, and the timer doesn't run while a phone is connected.
 
 ## Shuffle
 
@@ -190,19 +190,37 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 - `ver` / `version` — firmware version: `ver=0.1.3`. Release builds carry the release version (CI writes it to `version.txt`); local builds report `git describe`, e.g. `ver=v0.1.2-3-gabc1234-dirty`. The sync JSON has it as `"fw"`.
 - `help` / `?`
 - `music` — plays Beethoven's "Ode to Joy" on the buzzer
-- `hw:status` — returns `{"type":"hw","display":N,"gyro":N,"buzzer":N,"touch":N,"power":N,"battery":N,"props":{...}}`.
+- `hw:status` — returns `{"type":"hw","display":N,"gyro":N,"buzzer":N,"touch":N,"power":N,"battery":N,"reset":"brownout","props":{...}}`.
+  `reset` is why Pipo last restarted: `power-on`, `restart`, `brownout` (the supply sagged, e.g. a low cell
+  during WiFi), `crash`, `watchdog`, `wake`, `reset pin`, `usb` or `other`; the sync JSON has it as `hardware.reset`.
   N is 0=present, 1=absent, 2=probe-failed (battery: 1 = not fitted on this build, 2 = fitted but no cell seen at boot).
   `props` are the read-only properties of the board profile (`boards.cpp`, fields in `config.hpp`); pins are GPIO numbers, -1 = not fitted; `battery` 1 = runs from a cell (power saving on), 0 = USB powered:
   `{"board":"pipo-v1","panel":"sh1106","addr":"0x3C","w":128,"h":64,"sda":10,"scl":7,"imu":"MPU-6500","touch_mode":"fixed","touch_pin":3,"power_rail_pin":0,"buzzer_pin":4,"status_led_pin":-1,"battery_adc_pin":1,"battery":1,"battery_divider_ratio":2.00}`.
   The same object is in the sync JSON under `hardware.props`.
-- `bat` — battery status: `bat:87% mv=3990 pin=1`, `bat:none pin=1 mv=12` (enabled, no cell on the pin) or `bat:off` (no gauge on this board; set in the board profile, not over BLE). The sync JSON carries `"battery":{"on":0|1,"mv":N,"pct":N}` (`pct` -1 = unknown)
+- `bat` — battery status: `bat:3/4 mv=3990 pin=1` (bars of 4), `bat:none pin=1 mv=12` (enabled, no cell on the pin) or `bat:off` (no gauge on this board; set in the board profile, not over BLE). The sync JSON carries `"battery":{"on":0|1,"mv":N,"bars":N,"pct":N}` (`bars` 0–4, -1 = unknown; `pct` is `bars` × 25 for older apps).
+  Bars, not a percentage: the ADC behind the divider is only good to 100–200 mV under load. A bar needs the cell 40 mV past its threshold (3.55 / 3.70 / 3.80 / 3.95 V) for three readings in a row (10 s apart) before it changes, so load spikes and a charger's wobble don't flip it. While charging the cell sits near the charger's 4.2 V, so it shows full early; the charger's LED is the real "full".
 - `bat:cal` / `bat:cal=<gain>,<offset_mv>` / `bat:cal=reset` — view, set (gain `0.5–1.5`, offset `-500..500 mV`), or reset two-point battery calibration saved in NVS (`bat_gain`, `bat_off`). `bat:cal` also reports the latest unfiltered `raw` mV reading for multimeter calibration.
 - `wifi:ssid=<ssid>` — stores the WiFi SSID in NVS (used for time sync)
 - `wifi:pass=<password>` — stores the WiFi password in NVS
-- `wifi:sync` — one-shot WiFi connect + NTP sync (pool.ntp.org), sets the clock, then disconnects WiFi
+- `wifi:sync` — one-shot WiFi connect + NTP sync (time.google.com), sets the clock, then disconnects WiFi.
+  Notifies `wifi sync ok` or `wifi sync failed: <reason>`. WiFi transmits at 8.5 dBm so its bursts don't brown
+  out a battery board, and with a battery gauge it is skipped below 3.5 V (`battery too low for wifi`), at boot too.
 
 ## OTA Notes
 
-- OTA transport is BLE chunked full-image update (`.bin`)
-- Credit notifications are used for throughput/backpressure
-- Web OTA panel streams chunks and finalizes with DONE/ACK control sequence
+- OTA transport is BLE chunked full-image update (`.bin`): the app writes the packet size (2 bytes LE) and
+  an 8-byte meta block (`4c 52`, packet size, total size u32 LE) to the data characteristic, then `01`
+  (request) to the control characteristic.
+- The request ack is `02 <protocol> <credit batch> <window>`; current firmware sends `02 02 08 10`
+  (credit every 8 packets, window 16).
+  With protocol 2 the app writes firmware packets **without response** and keeps at most `<window>`
+  packets beyond the last credit. Every `<credit batch>` packets written to flash Pipo notifies a credit
+  `07 <packets written u32 LE>` (cumulative, so a lost credit can't stall the app).
+- Packets are `min(509, ATT MTU - 3)` bytes; every packet but the last must be full size, and `04` checks
+  the received size against the meta block, so a write cut short or lost fails the update (`06`)
+  instead of corrupting it. The web app uses 182-byte packets until the browser reports the MTU
+  (`maxWriteWithoutResponseSize`, Chrome 160+).
+- Older firmware acks with the single byte `02`; the app then writes every packet with response and
+  ignores its one-byte `07` credits.
+- `04` (done) validates the image: `05` means it is set to boot and Pipo restarts, `06` means it failed.
+  A `06` during the transfer means Pipo rejected a packet and abandoned the update.

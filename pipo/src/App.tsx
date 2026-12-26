@@ -20,6 +20,7 @@ import {
   pipoStore,
   resyncOnResume,
   sendCommand,
+  batteryLabel,
 } from './lib/device';
 import { cap } from './lib/format';
 import { LayoutContext, WIDE_MIN_WIDTH } from './lib/layout';
@@ -153,7 +154,7 @@ export function App() {
       : s.connecting
         ? 'Connecting…'
         : 'Pipo is not connected';
-  const batteryPct = s.connected && s.battery.on && s.battery.pct >= 0 ? s.battery.pct : null;
+  const batteryBars = s.connected && s.battery.on && s.battery.bars >= 0 ? s.battery.bars : null;
   const usb = s.connected && s.hardware.props?.battery === 0;
   const moodName = s.clockEnabled ? 'sleepy' : s.currentExpression;
 
@@ -195,14 +196,14 @@ export function App() {
 
   const headerActions = (
     <view className="row" style={{ alignItems: 'center', flexShrink: 0 }}>
-      {batteryPct !== null ? (
+      {batteryBars !== null ? (
         <view className="badge" style={{ marginRight: '8px' }}>
           <Icon
-            svg={batteryPct >= 70 ? BatteryFull : batteryPct >= 25 ? BatteryMedium : BatteryLow}
+            svg={batteryBars >= 4 ? BatteryFull : batteryBars >= 2 ? BatteryMedium : BatteryLow}
             size={18}
-            color={batteryPct < 25 ? theme.pal.err : theme.pal.mintStrong}
+            color={batteryBars <= 1 ? theme.pal.err : theme.pal.mintStrong}
           />
-          <text className="t-label ink" style={{ marginLeft: '6px' }}>{`${batteryPct}%`}</text>
+          <text className="t-label ink" style={{ marginLeft: '6px' }}>{batteryLabel(batteryBars)}</text>
         </view>
       ) : usb ? (
         <view className="badge" style={{ marginRight: '8px' }}>

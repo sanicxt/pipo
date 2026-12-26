@@ -15,6 +15,7 @@ import {
 
 import type { ThemePreference } from '../../App';
 import {
+  batteryLabel,
   bleState,
   fetchWifiCredentials,
   getHostInfo,
@@ -108,6 +109,19 @@ const WIFI_MODE_HINT: Record<number, string> = {
 };
 
 const formatPin = (pin: number) => (pin < 0 ? 'None' : `GPIO ${pin}`);
+
+// A brownout means the supply sagged (WiFi bursts or a flat cell).
+const RESET_LABELS: Record<string, string> = {
+  'power-on': 'Power on',
+  restart: 'Restart',
+  brownout: 'Power dip (brownout)',
+  crash: 'Crash',
+  watchdog: 'Watchdog',
+  wake: 'Woke from sleep',
+  'reset pin': 'Reset button',
+  usb: 'USB',
+};
+const resetLabel = (r: string) => RESET_LABELS[r] ?? 'Other';
 const pct = (ct: number) => `${Math.round((ct / 255) * 100)}%`;
 
 function hwStatus(val: number) {
@@ -304,11 +318,13 @@ export function DeviceTab({
   };
 
   // ---- Battery ----
-  const hasPct = on && s.battery.on && s.battery.pct >= 0;
+  const bars = on && s.battery.on && s.battery.bars >= 0 ? s.battery.bars : -1;
+  const hasLevel = bars >= 0;
+  const barColor = bars <= 1 ? pal.err : pal.mintStrong;
   // `battery` in the hardware status means "a gauge reads the cell"; whether
   // the board runs from a cell at all is the profile's `battery` prop.
   const runsOnBattery = !!props?.battery;
-  const batteryLine = hasPct
+  const batteryLine = hasLevel
     ? `${(s.battery.mv / 1000).toFixed(2)} V`
     : !on
       ? 'Not connected'
@@ -328,9 +344,31 @@ export function DeviceTab({
             </view>
             <IconButton icon={RefreshCw} disabled={!on} onTap={() => void sendCommand('bat')} />
           </view>
-          <text className="t-num-xl" style={{ color: hasPct && s.battery.pct <= 20 ? pal.err : pal.mintStrong }}>
-            {hasPct ? `${s.battery.pct}%` : '—'}
-          </text>
+          {hasLevel ? (
+            <view className="col" style={{ marginTop: '10px' }}>
+              <view className="row">
+                {[0, 1, 2, 3].map((i) => (
+                  <view
+                    key={i}
+                    style={{
+                      flexGrow: 1,
+                      height: '14px',
+                      borderRadius: '4px',
+                      marginRight: i < 3 ? '4px' : '0px',
+                      backgroundColor: i < bars ? barColor : pal.track,
+                    }}
+                  />
+                ))}
+              </view>
+              <text className="t-body heavy" style={{ color: barColor, marginTop: '6px' }}>
+                {batteryLabel(bars)}
+              </text>
+            </view>
+          ) : (
+            <text className="t-num-xl" style={{ color: pal.mintStrong }}>
+              —
+            </text>
+          )}
         </view>
         <view className="bento grow bg-plum" style={{ marginLeft: '6px' }}>
           <view className="col">
@@ -463,6 +501,7 @@ export function DeviceTab({
                   {props.battery ? (
                     <Kv k="Level sensor" v={props.battery_adc_pin >= 0 ? `GPIO ${props.battery_adc_pin}` : 'None'} />
                   ) : null}
+                  {s.hardware.reset ? <Kv k="Last restart" v={resetLabel(s.hardware.reset)} /> : null}
                 </Rule>
               ) : null}
             </view>

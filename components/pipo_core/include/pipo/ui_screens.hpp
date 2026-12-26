@@ -83,7 +83,7 @@ struct ClockView {
     int weekday = 0;   // 0 = Sunday
     int month = 0;     // 0 = January
     int mday = 1;
-    int battery_pct = -1;  // -1 hides the gauge
+    int battery_bars = -1;  // 0-4, -1 hides the gauge
     bool ble_connected = false;
 };
 void draw_clock(DisplayBackend& d, const ClockView& v);
