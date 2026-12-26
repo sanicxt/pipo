@@ -704,10 +704,12 @@ void Application::run_queued_commands(uint32_t now_ms) {
   for (const std::string &cmd : batch) {
     const std::string response = commands_->handle(cmd, now_ms);
     if (!response.empty()) ble_.notify_status(response);
-    // Interactive commands are activity (undim, sleep timer, frame rate);
-    // the app's status polls are not.
+    // Interactive commands are activity (undim, sleep timer, frame rate,
+    // screen off); the app's status polls are not. Forwarded phone
+    // notifications light the screen only while they show, and the clock
+    // sync the app sends on every (re)connect isn't a person either.
     if (cmd != "s:" && cmd != "bat" && cmd != "bat:" && cmd != "gcal:status") {
-      note_activity(now_ms);
+      if (cmd.rfind("notify:", 0) != 0 && cmd.rfind("clock:sync=", 0) != 0) note_activity(now_ms);
       last_app_command_ms_ = now_ms;
     }
   }
@@ -724,6 +726,7 @@ void Application::tick() {
     settings_dirty_ = false;
     ble_win_setting_ms_ = std::max(kBleWindowMinMs, preferences_.getUInt("ble_win", kBleWindowDefaultMs));
     sleep_timer_setting_ = preferences_.getUInt("sleep_timer", config_.has_battery ? kDefaultSleepMinutes : 0);
+    screen_off_minutes_ = preferences_.getUInt("scr_off", 0);
   }
 
   if (ble_window_open_) {
@@ -849,6 +852,28 @@ void Application::tick() {
   default:
     break;
   }
+
+  // --- Screen off ---
+  // Left alone long enough, the panel and the IMU power down while BLE
+  // stays up; a touch, an app command or a notice turns the screen back on.
+  const bool screen_off = screen_off_minutes_ > 0 && !notif_.active && !menu_.is_open() &&
+                          !gesture_.calibrating() &&
+                          now_ms - last_activity_ms_ >= screen_off_minutes_ * 60000U;
+  if (screen_off != screen_off_ && display_) {
+    screen_off_ = screen_off;
+    display_->set_power_save(screen_off);
+    if (screen_off) {
+      gesture_.set_suspended(true);  // sleeps the IMU
+    } else {
+      clock_.invalidate();  // the clock only redraws on change
+    }
+  }
+  if (screen_off_) {
+    update_power_saving(now_ms);
+    frame_ms_ = kClockFrameMs;  // still polls touch every frame
+    return;
+  }
+  // ------------------
 
   // --- Notification Overlay Bypass ---
   if (notif_.active) {

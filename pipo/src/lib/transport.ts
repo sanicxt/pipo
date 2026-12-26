@@ -219,6 +219,7 @@ export class MockBleTransport implements BleTransport {
     ct: 127,
     nd: 5000,
     st: 0,
+    so: 0,
     wm: 0,
     shuf: 1,
     emin: 2,
@@ -395,6 +396,7 @@ export class MockBleTransport implements BleTransport {
           ct: this.mockState.ct,
           nd: this.mockState.nd,
           st: this.mockState.st,
+          so: this.mockState.so,
           wm: this.mockState.wm,
         },
         display: { type: 'sh1106', addr: '0x3C' },
@@ -590,6 +592,12 @@ export class MockBleTransport implements BleTransport {
     if (cmd.startsWith('set:st=')) {
       const val = parseInt(cmd.slice(7), 10);
       if (!Number.isNaN(val)) this.mockState.st = Math.max(0, Math.min(120, val));
+      return;
+    }
+
+    if (cmd.startsWith('set:so=')) {
+      const val = parseInt(cmd.slice(7), 10);
+      if (!Number.isNaN(val)) this.mockState.so = Math.max(0, Math.min(60, val));
       return;
     }
 
