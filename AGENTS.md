@@ -133,6 +133,14 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   reason; `hw:status` `reset` reports `brownout` when it goes wrong.
 - After a brownout reset on battery, `Application::start` sleeps until a
   touch instead of starting BLE again (the restart-loop guard).
+- Idle saving lives in `Application::update_power_saving`: dim after 2 min,
+  a quiet BLE link after 20 s without app commands (`set_link_quiet`), and
+  the frame interval (`frame_interval_ms`, read by `app_main`): 33 ms while
+  anything moves (`MochiEyesEngine::animating()`, recent activity, a face
+  change), 50 ms idle, 66 ms on the clock. Touch is polled once per frame,
+  so don't go slower or quick taps get missed. Anything a person does should
+  call `note_activity()`. Auto-sleep defaults to 30 min on battery and is
+  held off while a phone is connected.
 - The battery gauge reports 0-4 bars from voltage alone, with hysteresis and
   three-reading confirmation (`battery_service.cpp`). The ADC behind the
   divider is only good to 100-200 mV, so don't bring back a percentage.

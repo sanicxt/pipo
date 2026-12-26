@@ -339,6 +339,7 @@ void BleService::notify_gesture(const std::string& gesture) {
 
 void BleService::on_connected(uint16_t conn_handle) {
     connected_ = conn_handle != BLE_HS_CONN_HANDLE_NONE;
+    link_quiet_ = false;
 }
 
 void BleService::on_disconnected() {
@@ -368,6 +369,26 @@ void BleService::restore_connection_params() {
     params.itvl_max = 40;
     params.latency = 3;
     params.supervision_timeout = 400;
+    ble_gap_update_params(s_conn_handle, &params);
+}
+
+void BleService::set_link_quiet(bool quiet) {
+    if (quiet == link_quiet_ || !connected_ || !s_idle_params_sent || ota_.in_progress()) return;
+    link_quiet_ = quiet;
+    if (!quiet) {
+        restore_connection_params();
+        return;
+    }
+    if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) return;
+    struct ble_gap_upd_params params = {};
+    // 90-120 ms and up to 4 skipped events: the radio wakes about every
+    // half second. A write from the app then waits up to ~0.6 s, and the
+    // first command switches back to the normal link.
+    // Timeout 6 s > 2 x (1 + latency) x interval.
+    params.itvl_min = 72;
+    params.itvl_max = 96;
+    params.latency = 4;
+    params.supervision_timeout = 600;
     ble_gap_update_params(s_conn_handle, &params);
 }
 

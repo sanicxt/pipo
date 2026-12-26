@@ -34,6 +34,9 @@ class BleService {
     void on_disconnected();
     void set_fast_connection_params();
     void restore_connection_params();
+    // Battery saving while the app is open but idle: a slower link with more
+    // skipped events. Ignored during OTA and before the link has settled.
+    void set_link_quiet(bool quiet);
     bool connected() const { return connected_; }
     OtaService& ota() { return ota_; }
     const OtaService& ota() const { return ota_; }
@@ -41,6 +44,7 @@ class BleService {
   private:
     CommandHandler command_handler_;
     bool low_power_radio_ = false;
+    bool link_quiet_ = false;
     OtaService ota_{};
     bool connected_ = false;
     // Advertising is off by default; the app decides when to advertise

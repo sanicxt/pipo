@@ -160,7 +160,7 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 
 - `tw:` -> touch wake status
 - `sleep` / `sleep:now` -> enters deep sleep immediately (returns `sleep:ok`, or `sleep:unavailable` if the board lacks a touch wake pin or power rail)
-- `sleep:timer=<0-120>` (or `set:st=<0-120>`) -> battery-saver auto-sleep inactivity timer in minutes (`0` = off; persisted in NVS)
+- `sleep:timer=<0-120>` (or `set:st=<0-120>`) -> battery-saver auto-sleep inactivity timer in minutes (`0` = off; persisted in NVS). Until set, battery boards default to `30` and USB boards to `0`. Touch, gestures and app commands (not the `s:`/`bat` polls) count as activity, and the timer doesn't run while a phone is connected.
 
 ## Shuffle
 

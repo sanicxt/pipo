@@ -32,11 +32,18 @@ public:
 
   esp_err_t start();
   void tick();
+  // How long the main loop waits before the next tick: shorter while
+  // something moves, longer when idle so the CPU light-sleeps more.
+  uint32_t frame_interval_ms() const { return frame_ms_; }
 
 private:
   void open_ble_window(uint32_t now_ms, bool start_advertising);
   void enter_sleep(uint32_t now_ms);
   void reset_sleep_timer(uint32_t now_ms);
+  // Someone touched, moved or used Pipo: undim, restart the sleep timer and
+  // run at full frame rate for a while.
+  void note_activity(uint32_t now_ms);
+  void update_power_saving(uint32_t now_ms);
   void run_queued_commands(uint32_t now_ms);
 
   BoardConfig config_{};
@@ -76,6 +83,11 @@ private:
   uint32_t ble_win_setting_ms_ = 0;
   uint32_t sleep_timer_setting_ = 0;
   uint32_t sleep_timer_deadline_ms_ = 0;
+  uint32_t last_activity_ms_ = 0;
+  uint32_t last_app_command_ms_ = 0;
+  uint32_t last_face_change_ms_ = 0;
+  uint32_t frame_ms_ = 33;
+  bool dimmed_ = false;
   HardwareStatus hw_{};
   WifiTimeSyncService wifi_{};
   static constexpr uint32_t kDoubleTapThresholdMs = 400;

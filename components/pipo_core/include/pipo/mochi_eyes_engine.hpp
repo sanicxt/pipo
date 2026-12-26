@@ -134,6 +134,12 @@ class MochiEyesEngine {
   void trigger_sleep();
   void triggerSleep() { trigger_sleep(); }
   bool is_sleep_done() const;
+  // A transition, mouth animation or one-shot effect is running and needs
+  // full frame rate; idle breathing, blinks and drift are fine slower.
+  bool animating() const {
+    return trans_.active || pendingDirty_ || mouthAnim_ != 0 ||
+           confused_.intensity > 0.0f || laugh_.intensity > 0.0f;
+  }
 
   void set_autoblinker(bool active, float interval, float variation);
   void set_idle_mode(bool active, float interval = 2.0f, float variation = 3.0f);

@@ -176,7 +176,9 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         static_cast<unsigned>(power_.hold_ms()),
         static_cast<unsigned>(notif_duration_ms_),
         wifi_mode_int(preferences_.getString("wifi_mode", "off")),
-        static_cast<unsigned>(preferences_.getUInt("sleep_timer", 0)),
+        // Same default as Application: 30 min on a battery, never on USB.
+        static_cast<unsigned>(preferences_.getUInt(
+            "sleep_timer", runtime_config_ != nullptr && runtime_config_->has_battery ? 30 : 0)),
         eyes_.transition_style(), static_cast<int>(eyes_.depth_amount() * 100.0f + 0.5f), eyes_.eye_edges(),
         display_config_.driver == PanelDriver::kSsd1306 ? "ssd1306" : "sh1106", display_config_.i2c_address,
         shuffle_.enabled() ? 1 : 0, mpu_verbose_ ? 1 : 0, clock_.enabled() ? 1 : 0,
