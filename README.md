@@ -29,7 +29,7 @@
 - **IMU & touch gestures** — Eight gestures from the MPU6050/MPU6500 (auto-detected at `0x68`/`0x69`) and the touch sensor, alone or fused: pat, double tap, shake, swipe, pickup, knock, flip and hug. Per-gesture action mapping, live sensitivity tuning, and guided calibration.
 - **Cross-platform companion app (`pipo/`)** — One ReactLynx codebase targeting **Web Bluetooth (GitHub Pages)** and an **Android APK** with a pixel-exact 128×64 mirror powered by a TypeScript port of the firmware's 3D face engine.
 - **Android notification forwarding** — Built-in Android `NotificationListenerService` forwards messages, incoming calls, call-end dismissals, and calendar alerts directly to Pipo's OLED overlay with app icons.
-- **Battery-smart ESP-IDF v6 firmware** — 80 MHz auto light sleep on LiPo, dirty-rect OLED updates, PNP power-rail cutoff in deep sleep, touch-to-wake, Wi-Fi NTP clock sync, passive buzzer melodies, and BLE OTA firmware updates.
+- **Battery-smart ESP-IDF v6 firmware** — 80 MHz auto light sleep on LiPo, dirty-rect OLED updates, PNP power-rail cutoff in deep sleep, touch-to-wake, a 4-bar battery gauge, radio power kept low on battery so a small cell doesn't brown out, Wi-Fi NTP clock sync, passive buzzer melodies, and streamed BLE OTA firmware updates.
 
 ---
 
@@ -119,6 +119,19 @@ flowchart TD
     BAT["LiPo cell"] --> DIV["220k / 220k divider"] -- "GPIO1" --> ESP
 ```
 
+### Battery & power
+
+- **Level in bars, not percent.** The gauge reads the cell through the 220 kΩ divider on the ESP32-C3's ADC while Pipo draws current, which is only good to 100–200 mV, so Pipo shows 0–4 bars (from 3.55 / 3.70 / 3.80 / 3.95 V). A bar changes only after three readings in a row past its threshold, so it doesn't flicker.
+- **Charging.** The TP4056 holds the cell at 4.2 V for the last part of the charge, so Pipo shows full before the cell is; the charger's blue/green LED is the real "full".
+- **Radio power on battery.** Wi-Fi transmits at 8.5 dBm and BLE at 0 dBm (+6 dBm on USB). With a gauge, Wi-Fi is skipped below 3.5 V.
+- **Brownouts.** If the supply dips below the chip's brownout level (about 2.5 V), the ESP32-C3 restarts. On a battery Pipo then shows "low power, charge me" and sleeps until tapped instead of looping (unless the gauge reads a healthy cell, 3.7 V or more). **Device → Hardware → Last restart** in the app says why Pipo last restarted.
+
+If Pipo restarts on Wi-Fi or Bluetooth and Last restart says *Power dip (brownout)*:
+
+1. Run it on USB with the cell unplugged. If the restarts stop, it's the cell: a charged cell should read 4.15–4.2 V and drop less than about 0.3 V under load; a worn one sags far more.
+2. Add a 220–1000 µF capacitor across 3.3 V and GND next to the ESP32.
+3. Check the board's regulator: the tiny `662K` regulators on mini ESP32-C3 boards only manage about 200 mA, and Wi-Fi bursts need more.
+
 ### Board profiles & custom hardware
 
 Hardware wiring is declared statically in firmware board profiles (`components/pipo_core/src/boards.cpp` and `include/pipo/config.hpp`). On first boot, a device records its board ID in NVS and preserves it across OTA updates. The companion app displays board properties read-only from `hw:status`.
@@ -152,7 +165,7 @@ To build for custom wiring:
 
 ---
 
-## Build & Flash Firmware (ESP-IDF v6)
+## Build & Flash Firmware (ESP-IDF v6.1)
 
 ```bash
 source ~/.espressif/tools/activate_idf_v6.1.1.sh   # once per shell (EIM install; or $IDF_PATH/export.sh)
@@ -160,7 +173,7 @@ idf.py build
 idf.py flash monitor
 ```
 
-Managed dependencies are fetched automatically by the IDF Component Manager on first build. Put persistent configuration changes in `sdkconfig.defaults` rather than committing generated `sdkconfig`.
+Managed dependencies are fetched automatically by the IDF Component Manager on first build. `idf.py build` rewrites `sdkconfig`; put persistent configuration changes in `sdkconfig.defaults` and restore `sdkconfig` with `git checkout -- sdkconfig` after a build. After an ESP-IDF update, run `idf.py fullclean` once.
 
 ### Face Simulator (host)
 
@@ -174,8 +187,10 @@ tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/
 
 ### OTA Firmware Updates
 
-- Full-image `.bin` updates transferred over BLE using `writeValueWithResponse` for reliability.
 - Open **Device → Firmware update** in the app, pick an ESP32-C3 app `.bin` built from this repository (matching target and partition table), and wait for validation and reboot. Every GitHub Release has one: `pipo-<version>-esp32c3-ota.bin`.
+- The image is streamed as writes without response, paced by credits Pipo sends as it writes flash (details in [`API.md`](API.md#ota-notes)). Pipo rejects a lost or cut-short chunk, so a bad transfer fails instead of installing a broken image, and the old image keeps running.
+- Firmware from before streaming takes one chunk per round trip, so the first update onto it is slow; updates after that are fast.
+- On the web, chunks are 182 bytes until the browser reports the link's MTU (Chrome 160+); Android uses the negotiated MTU (up to 509-byte chunks).
 
 ---
 

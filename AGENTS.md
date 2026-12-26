@@ -41,7 +41,10 @@ idf.py build
 
 - `idf.py build` rewrites `sdkconfig` (comments, formatting). Afterwards run
   `git checkout -- sdkconfig` and re-apply only intended changes. Intended
-  settings also belong in `sdkconfig.defaults`.
+  settings also belong in `sdkconfig.defaults`. The exception is an ESP-IDF
+  version change: then commit the regenerated `sdkconfig` and
+  `dependencies.lock` together, after checking that every
+  `sdkconfig.defaults` value survived.
 - A build must finish with no compiler warnings.
 - **Do not flash** (`idf.py flash`) unless the user explicitly asks; the user
   flashes the board themselves.
@@ -121,6 +124,23 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   engine in TypeScript. When an engine change alters what the face looks
   like (presets, shapes, transitions, effects), update the mirror too, or
   say that it now differs.
+
+## Power, battery and OTA notes
+
+- Battery boards brown out easily (small cells, tiny regulators). Keep radio
+  bursts low: Wi-Fi is capped at 8.5 dBm (`kWifiTxPowerQdbm`) and BLE runs at
+  0 dBm on battery (`set_low_power_radio`). Don't raise either without a
+  reason; `hw:status` `reset` reports `brownout` when it goes wrong.
+- After a brownout reset on battery, `Application::start` sleeps until a
+  touch instead of starting BLE again (the restart-loop guard).
+- The battery gauge reports 0-4 bars from voltage alone, with hysteresis and
+  three-reading confirmation (`battery_service.cpp`). The ADC behind the
+  divider is only good to 100-200 mV, so don't bring back a percentage.
+- BLE OTA streams writes without response paced by credits (protocol 2,
+  `API.md`, "OTA Notes"). esp_nimble_hci drops an incoming ACL packet after
+  ~30 ms without a host buffer, so keep the window small
+  (`kStreamWindow`) and keep length and size checks in `ota_service.cpp`.
+  The app must keep working with protocol-1 firmware (one-byte ack).
 
 ## Conventions
 
