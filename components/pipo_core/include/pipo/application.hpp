@@ -20,6 +20,7 @@
 #include "esp_err.h"
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -64,6 +65,8 @@ private:
   // on the main loop so the face engine is only touched from one task.
   std::mutex cmd_mutex_;
   std::deque<std::string> cmd_queue_;
+  // Results from worker tasks (WiFi), run on the main loop the same way.
+  std::deque<std::function<void()>> posted_;
   bool was_clock_enabled_ = false;
   std::string notified_face_;
   bool was_menu_open_ = false;
@@ -73,6 +76,7 @@ private:
   // A gesture reaction's face, and the face it replaced (to put back).
   std::string reaction_face_;
   std::string face_before_reaction_;
+  bool reaction_over_ = false;
   uint32_t ble_window_started_ms_ = 0;
   uint32_t ble_window_duration_ms_ = 60000;
   uint32_t ble_window_deadline_ms_ = 0;

@@ -128,10 +128,9 @@ void Application::enter_sleep(uint32_t now_ms) {
     return;
   }
   sleep_requested_ = false;
+  // do_sleep() does not come back: it sleeps, or restarts if the touch is
+  // held through it.
   if (display_ && eyes_) {
-    bool was_shuffle = shuffle_.enabled();
-    if (was_shuffle) shuffle_.set_enabled(false);
-
     buzzer_.play_power_off();
     // Pipo dozes off (yawn, nod, z's) and the panel fades to dark.
     const uint8_t contrast = static_cast<uint8_t>(preferences_.getUInt("disp_con", 0x7f));
@@ -150,13 +149,6 @@ void Application::enter_sleep(uint32_t now_ms) {
     display_->prepare_sleep();
     ble_.stop();
     power_.do_sleep();
-
-    // If do_sleep returns, the sleep was aborted by user holding button too long!
-    display_->set_contrast(contrast);
-    dimmed_ = false;
-    if (was_shuffle) shuffle_.set_enabled(true);
-    eyes_->reset_emotions();
-    reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
   } else if (display_) {
     display_->clear();
     display_->send_buffer();
@@ -465,7 +457,7 @@ esp_err_t Application::start() {
         display_->send_buffer();
         display_->prepare_sleep();
       }
-      power_.do_sleep();  // returns only if the touch is held through it
+      power_.do_sleep();  // a touch held through it restarts Pipo for another try
     }
   }
 
@@ -597,6 +589,7 @@ esp_err_t Application::start() {
   eyes_->setGazeSpeed(static_cast<float>(preferences_.getInt("gs", 6)));
   eyes_->setOpennessSpeed(static_cast<float>(preferences_.getInt("os", 12)));
   eyes_->setSquishSpeed(static_cast<float>(preferences_.getInt("ss", 10)));
+  eyes_->set_autoblinker(true, static_cast<float>(preferences_.getInt("bi", 3)), 3.0f);
   eyes_->set_breathing(preferences_.getBool("br_en", true),
                        preferences_.getFloat("br_int", 0.08f),
                        preferences_.getFloat("br_spd", 0.3f));
@@ -616,7 +609,19 @@ esp_err_t Application::start() {
     boot_play(450);
   }
 
+  // Before the WiFi sync below, which sets the clock and saves its state.
+  clock_.restore(preferences_.getBool("clk_on", false),
+                 preferences_.getBool("clk_24", true),
+                 static_cast<int16_t>(preferences_.getInt("clk_tz", 0)),
+                 preferences_.getULong64("clk_epoch", 0),
+                 preferences_.getUInt("clk_sec", 0));
+  was_clock_enabled_ = clock_.enabled();
+
   wifi_.init(preferences_);
+  wifi_.set_poster([this](std::function<void()> fn) {
+    std::lock_guard<std::mutex> lock(cmd_mutex_);
+    posted_.push_back(std::move(fn));
+  });
   // A low cell can't feed WiFi's TX bursts without browning out; without a
   // gauge there is nothing to check, and the capped TX power has to do.
   wifi_.set_power_check([this]() {
@@ -630,7 +635,21 @@ esp_err_t Application::start() {
   if (wifi_mode == "on" && wifi_.configured() && wifi_.power_ok()) {
     boot_ui.set(85, "what time is it?", ui::BootMood::kAwake);
     boot_play(100);
-    const bool wifi_ok = wifi_.sync_blocking(20000);
+    // Still before BLE starts, so the two radios never draw on the battery
+    // together, but on its own task: this can take 20 s, and Pipo should
+    // keep moving meanwhile.
+    bool wifi_ok = false;
+    bool finished = false;
+    if (wifi_.sync_async([&](const std::string &result) {
+          wifi_ok = result == "wifi sync ok";
+          finished = true;
+        })) {
+      while (!finished) {
+        if (display_ok) boot_play(33);
+        else vTaskDelay(pdMS_TO_TICKS(33));
+        run_queued_commands(boot_ms());  // delivers the result
+      }
+    }
     boot_ui.set(92, wifi_ok ? "got it!" : "no wifi, oh well",
                 wifi_ok ? ui::BootMood::kHappy : ui::BootMood::kWorried);
     boot_play(700);
@@ -644,13 +663,6 @@ esp_err_t Application::start() {
                    preferences_.getUInt("shuf_emax", 5000),
                    preferences_.getUInt("shuf_nmin", 2000),
                    preferences_.getUInt("shuf_nmax", 5000));
-  clock_.restore(preferences_.getBool("clk_on", false),
-                 preferences_.getBool("clk_24", true),
-                 static_cast<int16_t>(preferences_.getInt("clk_tz", 0)),
-                 preferences_.getULong64("clk_epoch", 0),
-                 preferences_.getUInt("clk_sec", 0));
-  was_clock_enabled_ = clock_.enabled();
-
   // Sync both fields so the first tick does not overwrite the NVS value with 0.
   sleep_timer_minutes_ = preferences_.getUInt("sleep_timer", config_.has_battery ? kDefaultSleepMinutes : 0);
   sleep_timer_setting_ = sleep_timer_minutes_;
@@ -696,10 +708,13 @@ esp_err_t Application::start() {
 
 void Application::run_queued_commands(uint32_t now_ms) {
   std::deque<std::string> batch;
+  std::deque<std::function<void()>> posted;
   {
     std::lock_guard<std::mutex> lock(cmd_mutex_);
     batch.swap(cmd_queue_);
+    posted.swap(posted_);
   }
+  for (const auto &fn : posted) fn();
   if (!batch.empty()) settings_dirty_ = true;
   for (const std::string &cmd : batch) {
     const std::string response = commands_->handle(cmd, now_ms);
@@ -745,7 +760,7 @@ void Application::tick() {
       ble_.start_advertising();
     }
   } else if (ble_window_open_ && !ota_active && !ble_.connected() &&
-             now_ms >= ble_window_deadline_ms_) {
+             static_cast<int32_t>(now_ms - ble_window_deadline_ms_) >= 0) {
     ble_.stop(false);
     ble_window_open_ = false;
   }
@@ -1009,15 +1024,17 @@ void Application::tick() {
       reaction_face_ = commands_->face() != before ? commands_->face() : std::string();
       face_before_reaction_ = before;
     }
-    if (gesture_.take_reaction_end()) {
-      // Put back the face the reaction replaced, unless something else
-      // (the app, the clock, the menu) has taken over since.
-      if (!reaction_face_.empty() && commands_->face() == reaction_face_ && !clock_.enabled() &&
-          !menu_.is_open()) {
-        commands_->handle(face_before_reaction_, now_ms, false);
-      }
-      reaction_face_.clear();
+  }
+  if (gesture_.take_reaction_end()) reaction_over_ = true;
+  if (reaction_over_ && !clock_.enabled()) {
+    // Put back the face the reaction replaced, unless the app has changed it
+    // since. An expression command closes the clock, so that waits for the
+    // clock to be left.
+    if (!reaction_face_.empty() && commands_->face() == reaction_face_) {
+      commands_->handle(face_before_reaction_, now_ms, false);
     }
+    reaction_face_.clear();
+    reaction_over_ = false;
   }
 
   // --- Tilt Compensation (Passive) ---

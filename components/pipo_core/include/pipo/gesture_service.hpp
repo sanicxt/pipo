@@ -41,23 +41,24 @@ class GestureService {
     // True while a validated gesture's expression animation is playing
     // (kActive state). Shuffle must not override it during this window.
     bool reacting() const { return state_ == State::kActive; }
-    void set_reaction_time(uint32_t value) { reaction_time_ms_ = value; }
+    void set_reaction_time(uint32_t value) { reaction_time_ms_ = std::clamp<uint32_t>(value, 100, 60000); }
     uint32_t reaction_time_ms() const { return reaction_time_ms_; }
-    void set_confidence(uint32_t value) { confidence_percent_ = value; }
+    void set_confidence(uint32_t value) { confidence_percent_ = std::min<uint32_t>(value, 100); }
     uint32_t confidence_percent() const { return confidence_percent_; }
-    void set_cooldown(uint32_t value) { cooldown_ms_ = value; }
+    void set_cooldown(uint32_t value) { cooldown_ms_ = std::min<uint32_t>(value, 60000); }
     uint32_t cooldown_ms() const { return cooldown_ms_; }
 
     // --- Threshold Tuning ---
-    void set_shake_threshold(float val) { shake_threshold_ = val; }
+    // Clamped here so neither a bad command nor a bad stored value sticks.
+    void set_shake_threshold(float val) { shake_threshold_ = clamped(val, 20.0f, 2000.0f, shake_threshold_); }
     float shake_threshold() const { return shake_threshold_; }
-    void set_pat_threshold(float val) { pat_threshold_ = val; }
+    void set_pat_threshold(float val) { pat_threshold_ = clamped(val, 0.05f, 2.0f, pat_threshold_); }
     float pat_threshold() const { return pat_threshold_; }
-    void set_swipe_threshold(float val) { swipe_threshold_ = val; }
+    void set_swipe_threshold(float val) { swipe_threshold_ = clamped(val, 0.05f, 2.0f, swipe_threshold_); }
     float swipe_threshold() const { return swipe_threshold_; }
-    void set_touch_threshold(float val) { touch_ratio_threshold_ = val; }
+    void set_touch_threshold(float val) { touch_ratio_threshold_ = clamped(val, 0.0f, 1.0f, touch_ratio_threshold_); }
     float touch_threshold() const { return touch_ratio_threshold_; }
-    void set_pickup_tilt_deg(float val) { pickup_tilt_deg_ = val; }
+    void set_pickup_tilt_deg(float val) { pickup_tilt_deg_ = clamped(val, 5.0f, 90.0f, pickup_tilt_deg_); }
     float pickup_tilt_deg() const { return pickup_tilt_deg_; }
     void set_inverted(bool inv) { inverted_ = inv; }
     bool inverted() const { return inverted_; }
@@ -92,7 +93,8 @@ class GestureService {
     bool debug() const { return debug_; }
     std::string take_debug() { return std::move(debug_line_); }
 
-    void set_action(int index, const std::string& action);
+    // False (and no change) for a bad index or an unstorable name.
+    bool set_action(int index, const std::string& action);
     /// Actions of every gesture, comma separated in index order (NVS "ga").
     std::string actions_csv() const;
     std::string action(int index) const;
@@ -106,6 +108,9 @@ class GestureService {
     bool mpu_whoami_ok() const { return mpu_.whoami_read_ok(); }
 
   private:
+    static float clamped(float v, float lo, float hi, float fallback) {
+        return v != v ? fallback : std::clamp(v, lo, hi);  // v != v: NaN
+    }
     bool init_mpu(int i2c_sda_pin, int i2c_scl_pin, DisplayBackend* display,
                   std::function<uint8_t(int)>& touch_probe);
     bool read_mpu_sample();

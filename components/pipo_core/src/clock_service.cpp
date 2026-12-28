@@ -26,6 +26,7 @@ struct RetainedClockState {
 
 constexpr uint32_t kClockStateMagic = 0x4C434B32U;
 constexpr uint32_t kSaneTimeMinSec = 1704067200U; // 2024-01-01
+constexpr uint32_t kManualTimeMinSec = 86400U;
 
 RTC_NOINIT_ATTR RetainedClockState s_clock_state;
 
@@ -69,13 +70,9 @@ void ClockService::save_retained_state() {
 
 void ClockService::update_tz_env() const {
     char tz_buf[32];
-    int hours = tz_offset_minutes_ / 60;
-    int mins = std::abs(tz_offset_minutes_ % 60);
-    if (mins == 0) {
-        std::snprintf(tz_buf, sizeof(tz_buf), "GMT%d", hours);
-    } else {
-        std::snprintf(tz_buf, sizeof(tz_buf), "GMT%d:%02d", hours, mins);
-    }
+    // The sign is written apart so offsets under an hour keep it.
+    const int total = std::abs(static_cast<int>(tz_offset_minutes_));
+    std::snprintf(tz_buf, sizeof(tz_buf), "GMT%s%d:%02d", tz_offset_minutes_ < 0 ? "-" : "", total / 60, total % 60);
     setenv("TZ", tz_buf, 1);
     tzset();
     ESP_LOGD(kTag, "TZ set to %s", tz_buf);
@@ -83,9 +80,12 @@ void ClockService::update_tz_env() const {
 
 void ClockService::restore(bool enabled, bool use24, int16_t tz_offset, uint64_t epoch_ms_value, uint32_t manual_sec) {
     time_t now = time(nullptr);
-    bool is_sane = now > kSaneTimeMinSec;
+    const bool is_sane = now > kSaneTimeMinSec;
+    // A time set by hand runs from the first days of 1970 (set_time_of_day);
+    // a clock that lost power restarts below that.
+    const bool still_running = s_clock_state.has_epoch ? is_sane : now >= kManualTimeMinSec;
 
-    if (s_clock_state.magic == kClockStateMagic && s_clock_state.has_time && is_sane) {
+    if (s_clock_state.magic == kClockStateMagic && s_clock_state.has_time && still_running) {
         // Deep sleep or soft reset — ESP-IDF maintains gettimeofday() via RTC.
         // Just restore our preference flags.
         enabled_ = s_clock_state.enabled;
@@ -138,7 +138,7 @@ void ClockService::set_time_of_day(uint8_t hours, uint8_t minutes, uint8_t secon
                            static_cast<uint32_t>(seconds % 60U);
     time_t synthetic = static_cast<time_t>(day_seconds) +
                        static_cast<time_t>(tz_offset_minutes_) * 60 +
-                       86400 * 2;  // keep positive
+                       86400 * 2;  // keep above kManualTimeMinSec in every timezone
     struct timeval tv {};
     tv.tv_sec = synthetic;
     tv.tv_usec = 0;

@@ -151,9 +151,9 @@ class MochiEyesEngine {
   float get_breathing_intensity() const { return breathIntensity_; }
   float get_breathing_speed() const { return breathSpeed_; }
 
-  void setGazeSpeed(float s) { gazeSpeed_ = s; }
-  void setOpennessSpeed(float s) { openSpeed_ = s; }
-  void setSquishSpeed(float s) { squishSpeed_ = s; }
+  void setGazeSpeed(float s);
+  void setOpennessSpeed(float s);
+  void setSquishSpeed(float s);
 
   // Layout. Left/right pairs are kept for API compatibility; the left
   // value is used for both eyes.
@@ -207,7 +207,7 @@ class MochiEyesEngine {
   // Eased state.
   Eased open_, openL_, openR_, squish_, gazeX_, gazeY_;
   Eased mouthOpen_, love_, heart_, knocked_, sweat_, curious_, uwu_, xd_, sleep_, cry_;
-  float openSpeed_ = 12.0f, squishSpeed_ = 10.0f, gazeSpeed_ = 6.0f;
+  float openSpeed_ = 12.0f, squishSpeed_ = 10.0f, gazeSpeed_ = 4.0f;
 
   // Shapes.
   EyeSprings leftShape_, rightShape_;

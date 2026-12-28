@@ -400,15 +400,23 @@ void Mpu6050AhrsNg::set_gyro_offsets(float off_x, float off_y, float off_z) {
 }
 
 void Mpu6050AhrsNg::sleep() {
+    wake_started_us_ = 0;
     write_reg(0x6B, 0x41);
 }
 
 void Mpu6050AhrsNg::wake() {
     write_reg(0x6B, 0x01);
-    vTaskDelay(pdMS_TO_TICKS(100));
+    wake_started_us_ = esp_timer_get_time();
+}
+
+bool Mpu6050AhrsNg::finish_wake() {
+    if (wake_started_us_ == 0) return true;
+    if (esp_timer_get_time() - wake_started_us_ < 100000) return false;
+    wake_started_us_ = 0;
     write_reg(0x6C, 0x00);  // PWR_MGMT_2: all axes on
     configure();
     last_us_ = esp_timer_get_time();
+    return true;
 }
 
 // Accelerometer-only duty cycling. wake_freq 0..3 picks about 1.25, 5, 20

@@ -198,6 +198,7 @@ GestureDecision GestureClassifier::update(uint32_t now_ms, const ImuSample* imu,
     const int32_t since = static_cast<int32_t>(now_ms - last_ms_);
     const uint32_t dt_ms = last_ms_ == 0 ? 5U : static_cast<uint32_t>(std::clamp<int32_t>(since, 1, 200));
     const float dt = static_cast<float>(dt_ms) * 0.001f;
+    if (last_ms_ != 0 && since < 0) now_ms = last_ms_;  // elapsed times below are unsigned
     last_ms_ = now_ms;
 
     const bool rising = touch && !was_touch_;
@@ -268,7 +269,7 @@ GestureDecision GestureClassifier::update(uint32_t now_ms, const ImuSample* imu,
         max_height_ = std::max(max_height_, height_);
         max_vel_ = std::max(max_vel_, vel_);
         min_tilt_cos_ = std::min(min_tilt_cos_, dot3(up_, rest_up_));
-        yaw_deg_ += imu->gz * dt;
+        yaw_deg_ += (imu->gz - bias_[2]) * dt;
 
         const float hg = 0.4f * t.shake_dps;
         const float ha = 0.5f * t.swipe_g;

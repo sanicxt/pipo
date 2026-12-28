@@ -94,7 +94,8 @@ constexpr float kTurnOutMax = 0.24f;
 constexpr float kTurnBackDur = 0.75f;
 constexpr float kSlideDur = 0.34f;
 
-float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+// NaN comes out as lo.
+float clampf(float v, float lo, float hi) { return v > lo ? (v < hi ? v : hi) : lo; }
 
 float easeOutBack(float t) {
   const float c1 = 0.9f;
@@ -119,6 +120,7 @@ const Vec2 kHeart[32] = {
 }  // namespace
 
 void MochiEyesEngine::Eased::step(float speed, float dt) {
+  if (cur == tgt) return;  // soft-float exp is slow, and most values sit still
   cur = cur + (tgt - cur) * (1.0f - std::exp(-speed * dt));
 }
 
@@ -1116,7 +1118,6 @@ void MochiEyesEngine::set_mood(int mood) {
 void MochiEyesEngine::setGaze(float x, float y) {
   gazeX_.tgt = clampf(x, -1.0f, 1.0f);
   gazeY_.tgt = clampf(y, -1.0f, 1.0f);
-  gazeSpeed_ = 4.0f;
 }
 
 void MochiEyesEngine::set_gaze_manual(float x, float y) { setGaze(x, y); }
@@ -1258,7 +1259,7 @@ bool MochiEyesEngine::is_sleep_done() const { return open_.cur < 0.05f && sleep_
 
 void MochiEyesEngine::set_autoblinker(bool active, float interval, float variation) {
   autoBlink_ = active;
-  blinkInterval_ = interval;
+  blinkInterval_ = clampf(interval, 0.5f, 60.0f);
   blinkVariation_ = variation;
 }
 
@@ -1271,10 +1272,15 @@ void MochiEyesEngine::set_idle_mode(bool active, float interval, float variation
 
 void MochiEyesEngine::set_breathing(bool active, float intensity, float speed) {
   breathing_ = active;
-  breathIntensity_ = intensity;
-  breathSpeed_ = speed;
+  set_breathing_intensity(intensity);
+  set_breathing_speed(speed);
   if (!active) squish_.tgt = 1.0f;
 }
+
+// The `gs` setting's default of 6 is the speed gaze always moved at (4/s).
+void MochiEyesEngine::setGazeSpeed(float s) { gazeSpeed_ = clampf(s, 1.0f, 30.0f) * (4.0f / 6.0f); }
+void MochiEyesEngine::setOpennessSpeed(float s) { openSpeed_ = clampf(s, 1.0f, 60.0f); }
+void MochiEyesEngine::setSquishSpeed(float s) { squishSpeed_ = clampf(s, 1.0f, 60.0f); }
 
 void MochiEyesEngine::set_breathing_intensity(float v) { breathIntensity_ = clampf(v, 0.0f, 0.2f); }
 void MochiEyesEngine::set_breathing_speed(float v) { breathSpeed_ = clampf(v, 0.1f, 1.0f); }

@@ -1,15 +1,18 @@
 #include "pipo/shuffle_service.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace pipo {
 
+namespace {
+constexpr uint32_t kMaxRangeMs = 3600000U;  // also keeps max - min + 1 from wrapping to 0
+}
+
 void ShuffleService::restore(bool enabled, uint32_t expr_min_ms, uint32_t expr_max_ms, uint32_t neutral_min_ms, uint32_t neutral_max_ms) {
     enabled_ = enabled;
-    expr_min_ms_ = expr_min_ms;
-    expr_max_ms_ = expr_max_ms;
-    neutral_min_ms_ = neutral_min_ms;
-    neutral_max_ms_ = neutral_max_ms;
+    set_expr_range(expr_min_ms, expr_max_ms);
+    set_neutral_range(neutral_min_ms, neutral_max_ms);
     reset();
 }
 
@@ -28,13 +31,13 @@ void ShuffleService::set_enabled(bool enabled) {
 }
 
 void ShuffleService::set_expr_range(uint32_t min_ms, uint32_t max_ms) {
-    expr_min_ms_ = min_ms;
-    expr_max_ms_ = max_ms < min_ms ? min_ms : max_ms;
+    expr_min_ms_ = std::min(min_ms, kMaxRangeMs);
+    expr_max_ms_ = std::clamp(max_ms, expr_min_ms_, kMaxRangeMs);
 }
 
 void ShuffleService::set_neutral_range(uint32_t min_ms, uint32_t max_ms) {
-    neutral_min_ms_ = min_ms;
-    neutral_max_ms_ = max_ms < min_ms ? min_ms : max_ms;
+    neutral_min_ms_ = std::min(min_ms, kMaxRangeMs);
+    neutral_max_ms_ = std::clamp(max_ms, neutral_min_ms_, kMaxRangeMs);
 }
 
 bool ShuffleService::should_emit(uint32_t now_ms, bool reacting, bool training, const char** command_out) {
@@ -49,7 +52,7 @@ bool ShuffleService::should_emit(uint32_t now_ms, bool reacting, bool training, 
         next_change_ms_ = now_ms + expr_min_ms_ + (std::rand() % (expr_max_ms_ - expr_min_ms_ + 1U));
         return false;
     }
-    if (next_change_ms_ != 0 && now_ms < next_change_ms_) {
+    if (next_change_ms_ != 0 && static_cast<int32_t>(now_ms - next_change_ms_) < 0) {
         return false;
     }
     if (expression_phase_) {

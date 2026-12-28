@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <mutex>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -46,6 +47,8 @@ constexpr uint16_t kSlowAdvItvlMax = 1700;
 constexpr int64_t kIdleParamsDelayUs = 2000000;
 static int64_t s_conn_started_us = 0;
 static bool s_idle_params_sent = false;
+// Written by whoever notifies, read by the NimBLE host task on a GATT read.
+static std::mutex s_value_mutex;
 static std::string s_last_status = "ready";
 static std::string s_last_gesture = "idle";
 
@@ -141,6 +144,7 @@ int gatt_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_acce
         return 0;
     }
 
+    const std::lock_guard<std::mutex> lock(s_value_mutex);
     const std::string* payload = nullptr;
     if (ble_uuid_cmp(uuid, &kStatusUuid.u) == 0) {
         payload = &s_last_status;
@@ -287,7 +291,10 @@ bool BleService::advertising_enabled() const {
 }
 
 void BleService::poll() {
-    ota_.poll();
+    if (ota_.poll()) {
+        ota_notify_control(OtaService::kCtrlDoneNak);
+        restore_connection_params();
+    }
     if (connected_ && !s_idle_params_sent && !ota_.in_progress() &&
         esp_timer_get_time() - s_conn_started_us >= kIdleParamsDelayUs) {
         s_idle_params_sent = true;
@@ -296,7 +303,10 @@ void BleService::poll() {
 }
 
 void BleService::notify_status(const std::string& status) {
-    s_last_status = status;
+    {
+        const std::lock_guard<std::mutex> lock(s_value_mutex);
+        s_last_status = status;
+    }
     connected_ = s_conn_handle != BLE_HS_CONN_HANDLE_NONE;
     if (!connected_ || notify_mutex_ == nullptr) {
         return;
@@ -320,17 +330,25 @@ void BleService::notify_status(const std::string& status) {
 
     for (size_t offset = 0; offset < status.size(); offset += chunk_size) {
         const size_t len = std::min(chunk_size, status.size() - offset);
-        struct os_mbuf* om = ble_hs_mbuf_from_flat(status.data() + offset, len);
-        if (ble_gatts_notify_custom(s_conn_handle, s_status_handle, om) != 0) {
-            break;
+        // Out of buffers just means the link is behind; giving up there would
+        // leave the app with half a message.
+        int rc = BLE_HS_ENOMEM;
+        for (int attempt = 0; attempt < 20 && rc == BLE_HS_ENOMEM; ++attempt) {
+            if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(10));
+            struct os_mbuf* om = ble_hs_mbuf_from_flat(status.data() + offset, len);
+            if (om != nullptr) rc = ble_gatts_notify_custom(s_conn_handle, s_status_handle, om);
         }
+        if (rc != 0) break;
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     xSemaphoreGive(notify_mutex_);
 }
 
 void BleService::notify_gesture(const std::string& gesture) {
-    s_last_gesture = gesture;
+    {
+        const std::lock_guard<std::mutex> lock(s_value_mutex);
+        s_last_gesture = gesture;
+    }
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
         struct os_mbuf* om = ble_hs_mbuf_from_flat(gesture.data(), gesture.size());
         ble_gatts_notify_custom(s_conn_handle, s_gesture_handle, om);

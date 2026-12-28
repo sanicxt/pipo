@@ -5,6 +5,7 @@
 #include "esp_pm.h"
 #include "esp_rom_gpio.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -63,17 +64,6 @@ void drive_high_and_hold(int pin) {
   gpio_hold_dis(g);
   gpio_set_direction(g, GPIO_MODE_OUTPUT);
   gpio_set_level(g, 1);
-  gpio_hold_en(g);
-}
-
-// Atomically transition a GPIO to output LOW and hold it (for power-on).
-void drive_low_output_and_hold(int pin) {
-  if (pin < 0) return;
-  const gpio_num_t g = static_cast<gpio_num_t>(pin);
-  esp_rom_gpio_pad_select_gpio(g);
-  gpio_hold_dis(g);
-  gpio_set_direction(g, GPIO_MODE_OUTPUT);
-  gpio_set_level(g, 0);
   gpio_hold_en(g);
 }
 
@@ -233,23 +223,11 @@ void PowerService::do_sleep() {
     const uint32_t loop_now =
         static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     if (loop_now - release_start_ms > 5000U) {
-      // User held too long — abort sleep, power everything back on
-      ESP_LOGW(kTag, "sleep aborted: button held >5s");
-      gpio_hold_dis(touch_gpio);
-      if (pwr_ctrl_pin_ >= 0) {
-        drive_low_output_and_hold(pwr_ctrl_pin_); // PNP ON
-      }
-      if (led_pin_ >= 0) {
-        drive_high_and_hold(led_pin_);
-      }
-      press_start_ms_ = 0;
-#if CONFIG_PM_ENABLE
-      if (pm_lock) {
-        esp_pm_lock_release(pm_lock);
-        esp_pm_lock_delete(pm_lock);
-      }
-#endif
-      return;
+      // Held too long: abort. The display and IMU have lost power and the
+      // I2C pins are latched low by now, so start over instead of trying to
+      // revive each part.
+      ESP_LOGW(kTag, "sleep aborted: button held >5s, restarting");
+      esp_restart();
     }
     vTaskDelay(pdMS_TO_TICKS(10));
   }

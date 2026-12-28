@@ -79,7 +79,10 @@ class Mpu6050AhrsNg {
     void set_gyro_offsets(float off_x, float off_y, float off_z);
 
     void sleep();
+    // The chip needs 100 ms after wake(); don't read it until finish_wake()
+    // returns true.
     void wake();
+    bool finish_wake();
     void low_power_accel_only(uint8_t wake_freq = 2);
 
   private:
@@ -112,6 +115,7 @@ class Mpu6050AhrsNg {
     ImuChip chip_ = ImuChip::kUnknown;
     uint16_t cal_count_ = 0;
     int64_t last_us_ = 0;
+    int64_t wake_started_us_ = 0;
     int32_t gsum_[3] = {0, 0, 0};
     int32_t asum_[3] = {0, 0, 0};
     // Rotates sensor axes so the pose seen during calibration reads as level

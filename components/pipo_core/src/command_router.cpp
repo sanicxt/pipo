@@ -95,9 +95,27 @@ std::string json_escape(const std::string& in) {
     for (char c : in) {
         if (c == '"') out += "\\\"";
         else if (c == '\\') out += "\\\\";
-        else out += c;
+        else if (static_cast<unsigned char>(c) < 0x20) {
+            char esc[8];
+            std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+            out += esc;
+        } else out += c;
     }
     return out;
+}
+
+// False for anything that isn't a finite number, so NaN never reaches the
+// springs or NVS. Setters clamp the range.
+bool parse_float(const std::string& text, float* out) {
+    char* end = nullptr;
+    const float v = std::strtof(text.c_str(), &end);
+    if (end == text.c_str() || !std::isfinite(v)) return false;
+    *out = v;
+    return true;
+}
+
+int parse_int(const std::string& text, int lo, int hi) {
+    return std::clamp(std::atoi(text.c_str()), lo, hi);
 }
 
 }  // namespace
@@ -244,39 +262,48 @@ std::string CommandRouter::handle_settings(const std::string& params, uint32_t n
         const auto eq = token.find('=');
         if (eq == std::string::npos) continue;
         const auto key = token.substr(0, eq);
-        const int value = std::atoi(token.substr(eq + 1).c_str());
+        int value = std::atoi(token.substr(eq + 1).c_str());
         if (key == "ew") {
+            value = std::clamp(value, 4, 64);
             eyes_.set_width(value, value);
             preferences_.putInt("ew", value);
         } else if (key == "eh") {
+            value = std::clamp(value, 4, 64);
             eyes_.set_height(value, value);
             preferences_.putInt("eh", value);
         } else if (key == "es") {
+            value = std::clamp(value, 0, 60);
             eyes_.set_space_between(value);
             preferences_.putInt("es", value);
         } else if (key == "er") {
+            value = std::clamp(value, 0, 32);
             eyes_.set_border_radius(value, value);
             preferences_.putInt("er", value);
         } else if (key == "mw") {
+            value = std::clamp(value, 4, 60);
             eyes_.set_mouth_size(value, 6);
             preferences_.putInt("mw", value);
         } else if (key == "td") {
-            power_.set_hold_ms(value);
+            power_.set_hold_ms(static_cast<uint32_t>(std::max(0, value)));
             preferences_.putUInt("touch_ms", power_.hold_ms());
         } else if (key == "bi") {
+            value = std::clamp(value, 1, 60);
             eyes_.set_autoblinker(true, static_cast<float>(value), 3.0f);
             preferences_.putInt("bi", value);
         } else if (key == "gs") {
+            value = std::clamp(value, 1, 30);
             eyes_.setGazeSpeed(static_cast<float>(value));
             preferences_.putInt("gs", value);
         } else if (key == "os") {
+            value = std::clamp(value, 1, 60);
             eyes_.setOpennessSpeed(static_cast<float>(value));
             preferences_.putInt("os", value);
         } else if (key == "ss") {
+            value = std::clamp(value, 1, 60);
             eyes_.setSquishSpeed(static_cast<float>(value));
             preferences_.putInt("ss", value);
         } else if (key == "nd") {
-            notif_duration_ms_ = static_cast<uint32_t>(std::max(1000, value));
+            notif_duration_ms_ = static_cast<uint32_t>(std::clamp(value, 1000, 60000));
             preferences_.putUInt("notif_nd", notif_duration_ms_);
         } else if (key == "wm") {
             if (value == 0 || value == 1) {
@@ -340,10 +367,10 @@ std::string CommandRouter::handle_shuffle(const std::string& params) {
             uint32_t min_s = 1;
             uint32_t max_s = 1;
             if (dash != std::string::npos) {
-                min_s = static_cast<uint32_t>(std::max(1, std::atoi(value.substr(0, dash).c_str())));
-                max_s = static_cast<uint32_t>(std::max(static_cast<int>(min_s), std::atoi(value.substr(dash + 1).c_str())));
+                min_s = static_cast<uint32_t>(parse_int(value.substr(0, dash), 1, 3600));
+                max_s = static_cast<uint32_t>(parse_int(value.substr(dash + 1), static_cast<int>(min_s), 3600));
             } else {
-                min_s = static_cast<uint32_t>(std::max(1, std::atoi(value.c_str())));
+                min_s = static_cast<uint32_t>(parse_int(value, 1, 3600));
                 max_s = min_s;
             }
             shuffle_.set_expr_range(min_s * 1000U, max_s * 1000U);
@@ -354,10 +381,10 @@ std::string CommandRouter::handle_shuffle(const std::string& params) {
             uint32_t min_s = 1;
             uint32_t max_s = 1;
             if (dash != std::string::npos) {
-                min_s = static_cast<uint32_t>(std::max(1, std::atoi(value.substr(0, dash).c_str())));
-                max_s = static_cast<uint32_t>(std::max(static_cast<int>(min_s), std::atoi(value.substr(dash + 1).c_str())));
+                min_s = static_cast<uint32_t>(parse_int(value.substr(0, dash), 1, 3600));
+                max_s = static_cast<uint32_t>(parse_int(value.substr(dash + 1), static_cast<int>(min_s), 3600));
             } else {
-                min_s = static_cast<uint32_t>(std::max(1, std::atoi(value.c_str())));
+                min_s = static_cast<uint32_t>(parse_int(value, 1, 3600));
                 max_s = min_s;
             }
             shuffle_.set_neutral_range(min_s * 1000U, max_s * 1000U);
@@ -403,7 +430,7 @@ std::string CommandRouter::handle_display(const std::string& params) {
         std::snprintf(buf, sizeof(buf), "Display: %s @ 0x%02X (%dx%d)", display_config_.driver == PanelDriver::kSsd1306 ? "SSD1306" : "SH1106", display_config_.i2c_address, display_.width(), display_.height());
         return buf;
     }
-    return "display: usage - type=<sh1106|ssd1306>, addr=<hex>, contrast=<0-255>, test, clear, info";
+    return "display: usage - contrast=<0-255>, test, clear, info";
 }
 
 std::string CommandRouter::handle_clock(const std::string& params, uint32_t now_ms) {
@@ -431,7 +458,7 @@ std::string CommandRouter::handle_clock(const std::string& params, uint32_t now_
         const auto value = params.substr(5);
         const auto comma = value.find(',');
         const uint64_t epoch = std::strtoull(value.substr(0, comma).c_str(), nullptr, 10);
-        const int16_t tz = comma == std::string::npos ? 0 : static_cast<int16_t>(std::atoi(value.substr(comma + 1).c_str()));
+        const int16_t tz = comma == std::string::npos ? 0 : static_cast<int16_t>(parse_int(value.substr(comma + 1), -840, 840));
         clock_.set_from_epoch_ms(epoch, tz);
         preferences_.putULong64("clk_epoch", epoch);
         preferences_.putInt("clk_tz", tz);
@@ -446,7 +473,9 @@ std::string CommandRouter::handle_clock(const std::string& params, uint32_t now_
         const int ss = parts.size() > 2 ? std::atoi(parts[2].c_str()) : 0;
         if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return "clock:set invalid. Use HH:MM or HH:MM:SS";
         clock_.set_time_of_day(static_cast<uint8_t>(hh), static_cast<uint8_t>(mm), static_cast<uint8_t>(ss));
-        preferences_.putUInt("clk_sec", hh * 3600U + mm * 60U + ss);
+        // 0 means "never set", so midnight is stored as 24:00:00.
+        const uint32_t sec = hh * 3600U + mm * 60U + ss;
+        preferences_.putUInt("clk_sec", sec == 0 ? 86400U : sec);
         preferences_.putULong64("clk_epoch", 0);
         return clock_.status_string(ble_.connected());
     }
@@ -461,6 +490,12 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
         if (name == "dizzy") name = "knocked";
         if (name == "normal" || name == "reset") name = "neutral";
         face_ = name;
+    } else if (response == "Action: UwU") {
+        face_ = "uwu";  // these two stay until the next expression
+    } else if (response == "Action: XD") {
+        face_ = "xd";
+    } else if (response == "Mode: Idle") {
+        face_ = "neutral";
     }
     return response;
 }
@@ -585,8 +620,20 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
     }
     if (starts_with(cmd, "br=")) { const bool on = std::atoi(cmd.substr(3).c_str()) == 1; eyes_.set_breathing(on); preferences_.putBool("br_en", on); return on ? "Breathing: ON" : "Breathing: OFF"; }
     if (cmd == "br") { const bool on = !eyes_.get_breathing_enabled(); eyes_.set_breathing(on); preferences_.putBool("br_en", on); return on ? "Breathing: ON" : "Breathing: OFF"; }
-    if (starts_with(cmd, "bri=")) { const float value = std::strtof(cmd.substr(4).c_str(), nullptr); eyes_.set_breathing_intensity(value); preferences_.putFloat("br_int", value); return "Breathing intensity updated"; }
-    if (starts_with(cmd, "brs=")) { const float value = std::strtof(cmd.substr(4).c_str(), nullptr); eyes_.set_breathing_speed(value); preferences_.putFloat("br_spd", value); return "Breathing speed updated"; }
+    if (starts_with(cmd, "bri=")) {
+        float value = 0.0f;
+        if (!parse_float(cmd.substr(4), &value)) return "bri: not a number";
+        eyes_.set_breathing_intensity(value);
+        preferences_.putFloat("br_int", eyes_.get_breathing_intensity());
+        return "Breathing intensity updated";
+    }
+    if (starts_with(cmd, "brs=")) {
+        float value = 0.0f;
+        if (!parse_float(cmd.substr(4), &value)) return "brs: not a number";
+        eyes_.set_breathing_speed(value);
+        preferences_.putFloat("br_spd", eyes_.get_breathing_speed());
+        return "Breathing speed updated";
+    }
     if (cmd == "mouth") { eyes_.set_mouth_enabled(false); return "Mouth toggled"; }
     if (cmd == "mpulog") { mpu_verbose_ = !mpu_verbose_; return mpu_verbose_ ? "MPU verbose ON" : "MPU verbose OFF"; }
     if (cmd == "gdbg" || cmd == "gdbg:on" || cmd == "gdbg:off") {
@@ -620,7 +667,7 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         float v[3] = {0.0f, 0.0f, 0.0f};
         const auto parts = split(cmd.substr(5), ',');
         for (size_t i = 0; i < parts.size() && i < 3; ++i) {
-            v[i] = std::strtof(trim(parts[i]).c_str(), nullptr);
+            if (parse_float(parts[i], &v[i])) v[i] = std::clamp(v[i], -90.0f, 90.0f);
         }
         eyes_.set_head_pose(v[0], v[1], v[2]);
         return "head:" + itos(static_cast<long>(v[0])) + "," + itos(static_cast<long>(v[1])) + "," + itos(static_cast<long>(v[2]));
@@ -632,7 +679,9 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         const auto params = cmd.substr(3);
         const auto pos = params.find(':');
         if (pos != std::string::npos) {
-            gestures_.set_action(std::atoi(params.substr(0, pos).c_str()), trim(params.substr(pos + 1)));
+            if (!gestures_.set_action(std::atoi(params.substr(0, pos).c_str()), trim(params.substr(pos + 1)))) {
+                return "ga:err";
+            }
             preferences_.putString("ga", gestures_.actions_csv());
             return "ga:ok";
         }
@@ -655,50 +704,57 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
     if (cmd == "gi") return gestures_.list_json();
     if (cmd == "gs:") return gestures_.settings_json();
     if (starts_with(cmd, "grt=")) {
-        const int val = std::atoi(cmd.substr(4).c_str());
-        gestures_.set_reaction_time(val);
-        preferences_.putUInt("grt", val);
+        gestures_.set_reaction_time(static_cast<uint32_t>(parse_int(cmd.substr(4), 0, 60000)));
+        preferences_.putUInt("grt", gestures_.reaction_time_ms());
         return "rt=" + itos(gestures_.reaction_time_ms());
     }
     if (starts_with(cmd, "gcf=")) {
-        const int val = std::atoi(cmd.substr(4).c_str());
-        gestures_.set_confidence(val);
-        preferences_.putUInt("gcf", val);
+        gestures_.set_confidence(static_cast<uint32_t>(parse_int(cmd.substr(4), 0, 100)));
+        preferences_.putUInt("gcf", gestures_.confidence_percent());
         return "cf=" + itos(gestures_.confidence_percent());
     }
     if (starts_with(cmd, "gcd=")) {
-        const int val = std::atoi(cmd.substr(4).c_str());
-        gestures_.set_cooldown(val);
-        preferences_.putUInt("gcd", val);
+        gestures_.set_cooldown(static_cast<uint32_t>(parse_int(cmd.substr(4), 0, 60000)));
+        preferences_.putUInt("gcd", gestures_.cooldown_ms());
         return "cd=" + itos(gestures_.cooldown_ms());
     }
     if (starts_with(cmd, "gst=")) {
-        const float val = std::atof(cmd.substr(4).c_str());
+        float val = 0.0f;
+        if (!parse_float(cmd.substr(4), &val)) return "gst: not a number";
         gestures_.set_shake_threshold(val);
+        val = gestures_.shake_threshold();
         preferences_.putFloat("gst", val);
         return "gst=" + itos(static_cast<long>(val * 1000.0f));
     }
     if (starts_with(cmd, "gpt=")) {
-        const float val = std::atof(cmd.substr(4).c_str());
+        float val = 0.0f;
+        if (!parse_float(cmd.substr(4), &val)) return "gpt: not a number";
         gestures_.set_pat_threshold(val);
+        val = gestures_.pat_threshold();
         preferences_.putFloat("gpt", val);
         return "gpt=" + itos(static_cast<long>(val * 1000.0f));
     }
     if (starts_with(cmd, "gvt=")) {
-        const float val = std::atof(cmd.substr(4).c_str());
+        float val = 0.0f;
+        if (!parse_float(cmd.substr(4), &val)) return "gvt: not a number";
         gestures_.set_swipe_threshold(val);
+        val = gestures_.swipe_threshold();
         preferences_.putFloat("gvt", val);
         return "gvt=" + itos(static_cast<long>(val * 1000.0f));
     }
     if (starts_with(cmd, "gtt=")) {
-        const float val = std::atof(cmd.substr(4).c_str());
+        float val = 0.0f;
+        if (!parse_float(cmd.substr(4), &val)) return "gtt: not a number";
         gestures_.set_touch_threshold(val);
+        val = gestures_.touch_threshold();
         preferences_.putFloat("gtt", val);
         return "gtt=" + itos(static_cast<long>(val * 1000.0f));
     }
     if (starts_with(cmd, "gtd=")) {
-        const float val = std::atof(cmd.substr(4).c_str());
+        float val = 0.0f;
+        if (!parse_float(cmd.substr(4), &val)) return "gtd: not a number";
         gestures_.set_pickup_tilt_deg(val);
+        val = gestures_.pickup_tilt_deg();
         preferences_.putFloat("gtd", val);
         return "gtd=" + itos(static_cast<long>(val * 1000.0f));
     }
@@ -757,7 +813,8 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
     }
     if (cmd == "ble:name") return "ble:name=" + preferences_.getString("ble_name", "Pipo");
     if (starts_with(cmd, "ble:name=")) {
-        const auto name = trim(cmd.substr(9));
+        const auto name = trim(original.substr(9));
+        if (name.empty()) return "ble:name: empty";
         preferences_.putString("ble_name", name);
         return "ble:name=" + name + " saved. Reconnect now; restart if not visible.";
     }
@@ -773,19 +830,19 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
     if (starts_with(cmd, "clock:")) return handle_clock(trim(cmd.substr(6)), now_ms);
     if (starts_with(cmd, "notify:")) {
         if (!notif_overlay_) return "No notification overlay";
-        const auto rest = std::string(cmd.substr(7));
+        const auto rest = original.substr(7);  // keeps the case of names and text
         const auto first_colon = rest.find(':');
         if (first_colon == std::string::npos) {
-            if (rest == "call:end" && notif_overlay_->type == NotificationType::kCall) {
+            if (cmd == "notify:call:end" && notif_overlay_->type == NotificationType::kCall) {
                 notif_overlay_->end_call(now_ms);
                 return "Call dismissed";
             }
             return "notify: invalid format";
         }
-        const auto type_str = rest.substr(0, first_colon);
+        const auto type_str = lower(rest.substr(0, first_colon));
         const auto payload = rest.substr(first_colon + 1);
         const auto pipe1 = payload.find('|');
-        if (type_str == "call" && payload == "end") {
+        if (type_str == "call" && lower(payload) == "end") {
             if (notif_overlay_->active && notif_overlay_->type == NotificationType::kCall) {
                 notif_overlay_->end_call(now_ms);
                 return "Call dismissed";
@@ -794,7 +851,7 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         }
         if (type_str == "call") {
             if (pipe1 == std::string::npos) return "notify:call: invalid format";
-            const auto app = payload.substr(0, pipe1);
+            const auto app = lower(payload.substr(0, pipe1));
             const auto caller = payload.substr(pipe1 + 1);
             const uint8_t* ic = icon_for_app(app.c_str());
             notif_overlay_->show_call(caller.c_str(), ic, now_ms);
@@ -802,7 +859,7 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         }
         if (type_str == "msg") {
             if (pipe1 == std::string::npos) return "notify:msg: invalid format";
-            const auto app = payload.substr(0, pipe1);
+            const auto app = lower(payload.substr(0, pipe1));
             const auto body = payload.substr(pipe1 + 1);
             const uint8_t* ic = icon_for_app(app.c_str());
             notif_overlay_->show_msg(app.c_str(), body.c_str(), ic, now_ms, notif_duration_ms_);
@@ -812,7 +869,7 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
             // icon|title|when. Older apps sent icon|when| (no title); that
             // still shows, with the when as the title.
             if (pipe1 == std::string::npos) return "notify:cal: invalid format";
-            const auto app = payload.substr(0, pipe1);
+            const auto app = lower(payload.substr(0, pipe1));
             const auto pipe2 = payload.find('|', pipe1 + 1);
             const auto title = payload.substr(pipe1 + 1, pipe2 == std::string::npos ? std::string::npos : pipe2 - pipe1 - 1);
             const auto when = pipe2 == std::string::npos ? std::string() : payload.substr(pipe2 + 1);
@@ -861,9 +918,8 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         if (battery_ == nullptr || !battery_->enabled()) return "bat:off";
         const auto parts = split(cmd.substr(8), ',');
         if (parts.size() != 2) return "bat:cal usage - bat:cal=<gain>,<offset_mv> or reset";
-        const float gain = std::strtof(trim(parts[0]).c_str(), nullptr);
-        const float off_mv = std::strtof(trim(parts[1]).c_str(), nullptr);
-        if (gain < 0.5f || gain > 1.5f || off_mv < -500.0f || off_mv > 500.0f) {
+        float gain = 0.0f, off_mv = 0.0f;
+        if (!parse_float(parts[0], &gain) || !parse_float(parts[1], &off_mv) || gain < 0.5f || gain > 1.5f || off_mv < -500.0f || off_mv > 500.0f) {
             return "bat:cal out of range (gain 0.5-1.5, off -500..500mV)";
         }
         preferences_.putFloat("bat_gain", gain);
@@ -883,36 +939,29 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         return "pass saved";
     }
     if (cmd == "wifi:sync") {
-        wifi_.sync_async(
+        const bool started = wifi_.sync_async(
             [this](const std::string& status) {
                 ble_.notify_status(status);
                 ble_.start_advertising();
             },
             [this]() { ble_.stop(true); });
-        return "wifi sync started";
+        return started ? "wifi sync started" : "wifi busy";
     }
     if (cmd == "wifi:scan") {
-        wifi_.scan_async([this](const std::vector<pipo::WifiApInfo>& aps) {
-            char buf[2048];
-            size_t used = std::snprintf(buf, sizeof(buf), "{\"type\":\"wifi_scan\",\"aps\":[");
-            for (size_t i = 0; i < aps.size() && used + 96 < sizeof(buf); ++i) {
-                const std::string ssid_safe = json_escape(aps[i].ssid);
-                used += static_cast<size_t>(std::snprintf(buf + used, sizeof(buf) - used,
-                                                          "%s{\"ssid\":\"%s\",\"rssi\":%d,\"auth\":%d}",
-                                                          i ? "," : "", ssid_safe.c_str(), aps[i].rssi, aps[i].authmode));
+        const bool started = wifi_.scan_async([this](const std::vector<pipo::WifiApInfo>& aps) {
+            std::string out = "{\"type\":\"wifi_scan\",\"aps\":[";
+            for (size_t i = 0; i < aps.size(); ++i) {
+                if (i > 0) out += ',';
+                out += "{\"ssid\":\"" + json_escape(aps[i].ssid) + "\",\"rssi\":" + itos(aps[i].rssi) +
+                       ",\"auth\":" + itos(aps[i].authmode) + "}";
             }
-            used += static_cast<size_t>(std::snprintf(buf + used, sizeof(buf) - used, "]}"));
-            ble_.notify_status(buf);
+            ble_.notify_status(out + "]}");
         });
-        return "wifi scan started";
+        return started ? "wifi scan started" : "wifi busy";
     }
     if (cmd == "wifi:get") {
-        char buf[320];
-        const std::string ssid_safe = json_escape(wifi_.ssid());
-        const std::string pass_safe = json_escape(wifi_.pass());
-        std::snprintf(buf, sizeof(buf), "{\"type\":\"wifi\",\"ssid\":\"%s\",\"pass\":\"%s\"}",
-                      ssid_safe.c_str(), pass_safe.c_str());
-        return buf;
+        return "{\"type\":\"wifi\",\"ssid\":\"" + json_escape(wifi_.ssid()) + "\",\"pass\":\"" +
+               json_escape(wifi_.pass()) + "\"}";
     }
     if (cmd == "help" || cmd == "?") return "help";
     return "Unknown: " + cmd;
