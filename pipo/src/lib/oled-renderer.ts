@@ -1,12 +1,11 @@
+import { ACTS, EYE_STYLES, LOOKS, type EyeStyle } from './face-looks';
+
 export const OLED_W = 128;
 export const OLED_H = 64;
 
 export interface MirrorConfig {
-  ew: number;
-  eh: number;
-  es: number;
-  er: number;
-  mw: number;
+  /** Index into EYE_STYLES. */
+  style: number;
   expression: string;
   mouth: string;
   lookX: number;
@@ -20,12 +19,9 @@ export interface MirrorConfig {
   power: boolean;
 }
 
-// Replicates Pipo's feat/face-3d-engine renderer directly onto a 128×64 1-bit framebuffer:
-// - HeadPose 3D yaw/pitch/roll projection + Bayer-dithered eye side walls
-// - Sub-stepped damped harmonic springs with squash/stretch anticipation & transitions
-// - Curved (bend), chevron (fold), and glossy shine-glint eye outlines
-// - Heart pulse + blush, falling teardrops, dizzy spirals + depth-sorted sparkle stars
-// - Continuous spring-morphed mouth poses (talk, chew, wobble, laugh, cry)
+// A port of the firmware's face engine (mochi_eyes_engine.cpp, face_shapes.cpp,
+// face_looks.cpp) onto a 128x64 1-bit framebuffer. The looks and acts come from
+// face-looks.ts, which is generated from the firmware's tables.
 
 const DEG = Math.PI / 180;
 const BAYER = [
@@ -63,15 +59,10 @@ const HALF_CIRCLE: Vec2[] = Array.from({ length: 13 }, (_, i) => {
   return { x: Math.cos(a), y: Math.sin(a) };
 });
 
-const HEART_PTS: Vec2[] = [
-  { x: 0, y: -5 }, { x: 0.12, y: -5.76 }, { x: 0.9, y: -7.71 }, { x: 2.74, y: -9.99 },
-  { x: 5.66, y: -11.61 }, { x: 9.2, y: -11.8 }, { x: 12.62, y: -10.36 }, { x: 15.1, y: -7.56 },
-  { x: 16, y: -4 }, { x: 15.1, y: -0.26 }, { x: 12.62, y: 3.29 }, { x: 9.2, y: 6.56 },
-  { x: 5.66, y: 9.61 }, { x: 2.74, y: 12.41 }, { x: 0.9, y: 14.78 }, { x: 0.12, y: 16.41 },
-  { x: 0, y: 17 }, { x: -0.12, y: 16.41 }, { x: -0.9, y: 14.78 }, { x: -2.74, y: 12.41 },
-  { x: -5.66, y: 9.61 }, { x: -9.2, y: 6.56 }, { x: -12.62, y: 3.29 }, { x: -15.1, y: -0.26 },
-  { x: -16, y: -4 }, { x: -15.1, y: -7.56 }, { x: -12.62, y: -10.36 }, { x: -9.2, y: -11.8 },
-  { x: -5.66, y: -11.61 }, { x: -2.74, y: -9.99 }, { x: -0.9, y: -7.71 }, { x: -0.12, y: -5.76 },
+const HEART_PTS: readonly [number, number][] = [
+  [0, -5], [0.9, -7.71], [2.74, -9.99], [5.66, -11.61], [9.2, -11.8], [12.62, -10.36], [15.1, -7.56],
+  [16, -4], [15.1, -0.26], [9.2, 6.56], [0, 17], [-9.2, 6.56], [-15.1, -0.26], [-16, -4], [-15.1, -7.56],
+  [-12.62, -10.36], [-9.2, -11.8], [-5.66, -11.61], [-2.74, -9.99], [-0.9, -7.71],
 ];
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -113,6 +104,7 @@ class Eased {
     this.tgt = v;
   }
   step(speed: number, dt: number) {
+    if (this.cur === this.tgt) return;
     this.cur += (this.tgt - this.cur) * (1 - Math.exp(-speed * dt));
   }
 }
@@ -137,6 +129,16 @@ class Path2D1Bit {
       return;
     }
     this.ends.push(this.pts.length);
+  }
+
+  /** Turns every contour round, so it cuts instead of fills. */
+  reverse() {
+    let start = 0;
+    for (const end of this.ends) {
+      const part = this.pts.slice(start, end).reverse();
+      this.pts.splice(start, part.length, ...part);
+      start = end;
+    }
   }
 
   clone(): Path2D1Bit {
@@ -388,65 +390,252 @@ class Projector {
   }
 }
 
-// EyeParam indices: [ox, oy, h, w, slopeTop, slopeBottom, radiusTop, radiusBottom, bend, fold, shine]
+// EyeParam indices: [ox, oy, h, w, slopeTop, slopeBottom, radiusTop, radiusBottom, bend, fold, star]
 type EyeTuple = [number, number, number, number, number, number, number, number, number, number, number];
-type AnticKind = 'none' | 'squash' | 'stretch' | 'lookaway' | 'squint';
 type TransStyle = 'morph' | 'slide' | 'turn' | 'wipe';
 
-interface ExprPreset {
-  right: EyeTuple;
-  left: EyeTuple;
-  antic: AnticKind;
-  valence: -1 | 0 | 1;
-  lean: number;
+const lookOf = (key: string) => LOOKS[key] ?? LOOKS.neutral;
+const lookEye = (v: readonly number[]): EyeTuple =>
+  v.map((n, i) => (i === 4 || i === 5 ? n / 100 : n)) as EyeTuple;
+
+// The layout the looks are drawn in, px; the eye style scales inside it.
+const EW = 36;
+const EH = 36;
+const ES = 10;
+const EYE_CX = [-(EW + ES) / 2, (EW + ES) / 2];
+
+const styleOf = (i: number): EyeStyle => EYE_STYLES[i] ?? EYE_STYLES[0];
+
+function styledAct(act: string, st: EyeStyle): string {
+  return act === 'Idle' ? st.idle : act === 'Hop' ? st.happy : act === 'Dance' ? st.dance : act;
 }
 
-const E = (
-  ox = 0, oy = 0, h = 40, w = 40, st = 0, sb = 0, rt = 8, rb = 8, bend = 0, fold = 0, shine = 0,
-): EyeTuple => [ox, oy, h, w, st / 100, sb / 100, rt, rb, bend, fold, shine];
+function styleEye(s: EyeTuple, st: EyeStyle): EyeTuple {
+  const o = [...s] as EyeTuple;
+  if (s[9] > 1) {
+    o[3] *= st.line;
+    o[2] *= 0.4 + 0.6 * st.h;
+    o[9] *= 0.4 + 0.6 * st.h;
+  } else if (s[2] > 12) {
+    o[3] *= st.w;
+    o[2] *= st.h;
+  } else if (Math.abs(s[8]) > 1) {
+    o[3] *= 0.35 + 0.65 * st.w;
+    o[2] *= st.line;
+    o[8] *= 0.35 + 0.65 * st.h;
+  }
+  o[6] *= st.corner;
+  o[7] *= st.corner;
+  o[0] -= st.apart;
+  return o;
+}
 
-const EXPR_PRESETS: Record<string, ExprPreset> = {
-  neutral:     { right: E(0, 0, 40, 40, 0, 0, 8, 8), left: E(0, 0, 40, 40, 0, 0, 8, 8), antic: 'none', valence: 0, lean: 0 },
-  idle:        { right: E(0, 0, 40, 40, 0, 0, 8, 8), left: E(0, 0, 40, 40, 0, 0, 8, 8), antic: 'none', valence: 0, lean: 0 },
-  angry:       { right: E(-3, 0, 24, 40, 30, 0, 4, 10), left: E(-3, 0, 24, 40, 30, 0, 4, 10), antic: 'squash', valence: -1, lean: 3 },
-  glee:        { right: E(0, -2, 16, 40, 0, 0, 8, 4, 3), left: E(0, -2, 16, 40, 0, 0, 8, 4, 3), antic: 'squint', valence: 1, lean: 4 },
-  happy:       { right: E(0, -1, 26, 40, 0, 0, 8, 6, 3), left: E(0, -1, 26, 40, 0, 0, 8, 6, 3), antic: 'squint', valence: 1, lean: 2 },
-  sad:         { right: E(0, 0, 22, 40, -40, 0, 2, 10), left: E(0, 0, 22, 40, -40, 0, 2, 10), antic: 'stretch', valence: -1, lean: -4 },
-  worried:     { right: E(-1, 0, 30, 40, -20, 0, 8, 8), left: E(-1, 0, 24, 40, -10, 0, 8, 8), antic: 'stretch', valence: -1, lean: -3 },
-  focused:     { right: E(0, 1, 16, 40, 20, 0, 4, 4), left: E(0, 1, 16, 40, 20, 0, 4, 4), antic: 'squint', valence: 0, lean: 2 },
-  annoyed:     { right: E(0, -1, 10, 40, 0, 0, 2, 4), left: E(0, 0, 16, 40, 0, 0, 4, 6), antic: 'lookaway', valence: -1, lean: -2 },
-  surprised:   { right: E(-2, 0, 45, 45, 0, 0, 16, 16), left: E(-2, 0, 45, 45, 0, 0, 16, 16), antic: 'squash', valence: 0, lean: 5 },
-  skeptic:     { right: E(0, -4, 22, 40, 30, 0, 2, 8), left: E(0, 0, 30, 40, 0, 0, 8, 8), antic: 'lookaway', valence: 0, lean: 0 },
-  frustrated:  { right: E(3, -4, 14, 40, 0, 0, 2, 6), left: E(3, -4, 14, 40, 0, 0, 2, 6), antic: 'squash', valence: -1, lean: 0 },
-  unimpressed: { right: E(3, -2, 24, 40, 0, 0, 2, 8), left: E(3, 0, 18, 40, 0, 0, 2, 6), antic: 'lookaway', valence: 0, lean: -2 },
-  sleepy:      { right: E(0, -2, 10, 35, -10, -10, 4, 4), left: E(0, -2, 10, 35, -10, -10, 4, 4), antic: 'stretch', valence: 0, lean: -5 },
-  suspicious:  { right: E(0, -2, 16, 40, 20, 0, 4, 4), left: E(0, 0, 22, 40, 0, 0, 6, 4), antic: 'lookaway', valence: 0, lean: 2 },
-  squint:      { right: E(4, 0, 16, 26, 0, 0, 4, 4), left: E(-4, -2, 24, 35, 0, 0, 6, 6), antic: 'squint', valence: 0, lean: 0 },
-  furious:     { right: E(-2, 0, 26, 40, 40, 0, 2, 8), left: E(-2, 0, 26, 40, 40, 0, 2, 8), antic: 'squash', valence: -1, lean: 6 },
-  scared:      { right: E(-3, 0, 36, 40, -20, 0, 10, 8), left: E(-3, 0, 36, 40, -20, 0, 10, 8), antic: 'squash', valence: -1, lean: -8 },
-  awe:         { right: E(2, -3, 40, 48, -10, 10, 12, 12, 0, 0, 4), left: E(2, -3, 40, 48, -10, 10, 12, 12, 0, 0, 4), antic: 'squash', valence: 1, lean: 6 },
-  // Effect/extended presets matching feat/face-3d-engine
-  joy:         { right: E(0, -3, 9, 38, 0, 0, 5, 5, 11), left: E(0, -3, 9, 38, 0, 0, 5, 5, 11), antic: 'squint', valence: 1, lean: 4 },
-  serene:      { right: E(0, 3, 7, 36, 0, 0, 4, 4, -8), left: E(0, 3, 7, 36, 0, 0, 4, 4, -8), antic: 'none', valence: 0, lean: -2 },
-  squeeze:     { right: E(-6, 0, 30, 8, 0, 0, 4, 4, 0, 13), left: E(-6, 0, 30, 8, 0, 0, 4, 4, 0, 13), antic: 'squash', valence: 0, lean: 3 },
-  blank:       { right: E(0, 0, 12, 12, 0, 0, 6, 6), left: E(0, 0, 12, 12, 0, 0, 6, 6), antic: 'stretch', valence: 0, lean: -3 },
-  sparkle:     { right: E(0, -2, 44, 40, 0, 0, 16, 12, 0, 0, 4), left: E(0, -2, 44, 40, 0, 0, 16, 12, 0, 0, 4), antic: 'squash', valence: 1, lean: 5 },
-  uwu:         { right: E(0, -6, 11, 32, 0, 0, 5, 5, -12), left: E(0, -6, 11, 32, 0, 0, 5, 5, -12), antic: 'none', valence: 1, lean: 2 },
-  xd:          { right: E(-5, 0, 32, 12, 0, 0, 6, 6, 0, 16), left: E(-5, 0, 32, 12, 0, 0, 6, 6, 0, 16), antic: 'squash', valence: 1, lean: 4 },
-  knocked:     { right: E(0, 0, 7, 7, 0, 0, 4, 4), left: E(0, 0, 7, 7, 0, 0, 4, 4), antic: 'none', valence: 0, lean: 0 },
-  cry:         { right: E(0, 1, 24, 40, -40, 0, 2, 10, 0, 0, 4), left: E(0, 1, 24, 40, -40, 0, 2, 10, 0, 0, 4), antic: 'stretch', valence: -1, lean: -4 },
-  love:        { right: E(0, -1, 28, 40, 0, 0, 10, 10), left: E(0, -1, 28, 40, 0, 0, 10, 10), antic: 'squint', valence: 1, lean: 6 },
-  confused:    { right: E(-1, 0, 30, 40, -15, 0, 8, 8), left: E(0, -3, 22, 40, 25, 0, 4, 8), antic: 'lookaway', valence: 0, lean: 1 },
-  curious:     { right: E(0, -2, 34, 40, 0, 0, 10, 10, 0, 0, 3), left: E(0, 0, 42, 42, 0, 0, 14, 14, 0, 0, 4), antic: 'lookaway', valence: 0, lean: 3 },
-  nervous:     { right: E(-2, 1, 24, 34, -25, 0, 6, 8), left: E(2, -1, 28, 36, -15, 0, 8, 8), antic: 'stretch', valence: -1, lean: -4 },
-};
+const styleBrow = (b: readonly number[], st: EyeStyle): number[] => [
+  b[0] * (0.3 + 0.7 * st.h), b[1], b[2], b[3] * st.brow,
+];
+
+/** The mouth each expression brings with it, as a mouth command. */
+export const mouthForExpression = (key: string): string => lookOf(key).mouth;
+
+interface ActPose {
+  x: number; y: number; roll: number; yaw: number; sx: number; sy: number; open: number; mouth: number;
+}
+
+function actPose(act: string, t: number, st: EyeStyle): ActPose {
+  const keys = ACTS[act] ?? ACTS.Idle;
+  const len = keys[keys.length - 1][0];
+  const at = (t * 20) % len;
+  let i = 1;
+  while (i < keys.length - 1 && at > keys[i][0]) i++;
+  const p = keys[i - 1];
+  const q = keys[i];
+  let u = clamp(((at - p[0]) / (q[0] - p[0])) * st.snap, 0, 1);
+  u = u * u * (3 - 2 * u);
+  const m = (k: number) => p[k] + (q[k] - p[k]) * u;
+  const k = st.reach;
+  return {
+    x: m(1) * k, y: m(2) * k, roll: m(3) * k, yaw: m(4) * k, sx: (m(5) / 100) * k, sy: (m(6) / 100) * k,
+    open: m(7) / 100, mouth: m(8),
+  };
+}
 
 function autoStyle(from: string, to: string): TransStyle {
   if (to === 'sleepy' || from === 'sleepy') return 'wipe';
-  const a = EXPR_PRESETS[from] ?? EXPR_PRESETS.neutral;
-  const b = EXPR_PRESETS[to] ?? EXPR_PRESETS.neutral;
-  if (a.valence * b.valence < 0) return 'turn';
-  return b.antic === 'lookaway' ? 'slide' : 'morph';
+  if (lookOf(from).valence * lookOf(to).valence < 0) return 'turn';
+  return lookOf(to).antic === 'lookaway' ? 'slide' : 'morph';
+}
+
+function scaleEye(s: EyeTuple, sx: number, sy: number, open: number, mirror: number, flat: boolean): EyeTuple {
+  const rs = Math.min(sx, sy);
+  const shut = open < 0.4 ? 1 - open * 2.5 : 0;
+  const full = s[2] * sy;
+  const lid = s[2] > 12 && s[9] < 1 && !flat ? shut * 6 : 0;
+  return [
+    s[0] * sx * mirror, s[1] * sy, Math.max(Math.min(full, 3.4 * rs + 0.4), full * open), s[3] * sx,
+    s[4] * mirror * (1 - shut), s[5] * mirror * (1 - shut), Math.max(0, s[6] * rs), Math.max(0, s[7] * rs),
+    (s[8] * (1 - (lid > 0 ? shut : 0)) - lid) * sy, s[9] * sx * mirror, open > 0.5 ? s[10] : 0,
+  ];
+}
+
+function buildBrow(
+  path: Path2D1Bit, brow: readonly number[], cx: number, cy: number, sx: number, sy: number, mirror: number,
+) {
+  path.clear();
+  const half = brow[3] * 0.5 * sx;
+  if (half < 1.5) return;
+  const line: Vec2[] = [];
+  for (let i = 0; i < 7; i++) {
+    const u = -1 + i / 3;
+    line.push({
+      x: cx + (u * half - 3 * sx) * mirror,
+      y: cy + (-brow[0] + brow[1] * 0.5 * u - brow[2] * (1 - u * u)) * sy,
+    });
+  }
+  path.stroke(line, Math.max(1.2, 3.2 * Math.min(sx, sy)));
+}
+
+function addHeart(path: Path2D1Bit, cx: number, cy: number, scale: number) {
+  for (const [x, y] of HEART_PTS) path.add(cx + x * scale, cy + (y - 1) * scale);
+  path.closeContour();
+}
+
+const frac = (v: number) => v - Math.floor(v);
+const hump = (p: number) => 4 * p * (1 - p);
+
+/** One frame of the symbol beside the head; see draw_fx() in face_looks.cpp. */
+function drawFx(fx: string, t: number, amount: number, draw: (p: Path2D1Bit, mode: FillMode) => void) {
+  if (amount < 0.05 || fx === 'none') return;
+  const path = new Path2D1Bit();
+  const flush = (mode: FillMode = 'solid') => {
+    if (path.ends.length) draw(path, mode);
+    path.clear();
+  };
+  switch (fx) {
+    case 'hearts':
+      for (let i = 0; i < 4; i++) {
+        const p = frac(t * 0.42 + i * 0.27);
+        const x = (i & 1 ? 1 : -1) * (50 + 5 * Math.sin(t * 2 + i * 1.9));
+        const grow = Math.min(1, p * 5) * Math.min(1, (1 - p) * 4);
+        addHeart(path, x, 18 - 44 * p, amount * grow * (i < 2 ? 0.34 : 0.22));
+      }
+      flush();
+      break;
+    case 'sparkles':
+      [[-54, -20, 6], [53, -17, 7], [-57, 12, 4], [58, 10, 5], [0, -26, 4]].forEach(([x, y, r], i) => {
+        addStar(path, x, y, amount * r * hump(frac(t * 0.8 + i * 0.37)) + 0.2);
+      });
+      flush();
+      break;
+    case 'notes':
+      for (let i = 0; i < 2; i++) {
+        const p = frac(t * 0.36 + i * 0.5);
+        const x = (i ? -1 : 1) * (49 + 9 * p) + 3 * Math.sin(t * 3.5 + i * 2);
+        const y = 4 - 30 * p;
+        const s = amount * Math.min(1, p * 6) * Math.min(1, (1 - p) * 5);
+        if (s < 0.3) continue;
+        path.ellipse(x, y, 2.9 * s, 2.3 * s);
+        path.rrect(x + 1.5 * s, y - 10 * s, 1.5, 10 * s, 0);
+        path.stroke(
+          [{ x: x + 2 * s, y: y - 9.6 * s }, { x: x + 5 * s, y: y - 7.6 * s }, { x: x + 5.6 * s, y: y - 4.6 * s }],
+          1.9 * s,
+        );
+      }
+      flush();
+      break;
+    case 'anger': {
+      const s = amount * (1 + 0.16 * Math.sin(t * 7));
+      for (let i = 0; i < 4; i++) {
+        const dx = (i & 1 ? 1 : -1) * s;
+        const dy = (i & 2 ? 1 : -1) * s;
+        path.stroke(
+          [[7, 2.2], [3.4, 2.4], [2.4, 3.4], [2.2, 7]].map(([a, b]) => ({ x: 49 + dx * a, y: -20 + dy * b })),
+          2.2,
+        );
+      }
+      flush();
+      break;
+    }
+    case 'steam':
+      for (let i = 0; i < 4; i++) {
+        const p = frac(t * 0.95 + (i >> 1) * 0.5);
+        const side = i & 1 ? 1 : -1;
+        const r = amount * (2 + 3.6 * p);
+        path.circle(side * (46 + 13 * p), -12 - 9 * p, r);
+        path.circle(side * (46 + 13 * p) + side * r, -10 - 9 * p, r * 0.7);
+        flush(p < 0.45 ? 'solid' : p < 0.75 ? 'dither50' : 'dither25');
+      }
+      break;
+    case 'drop': {
+      const p = frac(t * 0.55);
+      const slide = p < 0.35 ? 0 : (p - 0.35) * 1.54;
+      const s = amount * Math.min(1, p * 6) * Math.min(1, (1 - p) * 8);
+      if (s > 0.2) addTeardrop(path, 50, -14 + 16 * slide * slide, 3.9 * s, 9.5 * s);
+      flush();
+      break;
+    }
+    case 'gloom':
+      [13, 18, 15, 20, 11].forEach((len, i) => {
+        path.rrect(36 + i * 5, -33, 2, amount * (len + 2 * Math.sin(t * 1.8 + i * 1.3)), 0);
+      });
+      flush('dither75');
+      break;
+    case 'question': {
+      const sway = Math.sin(t * 2.6);
+      const x = 50 + 1.5 * sway;
+      const y = -17 - 1.5 * Math.abs(sway);
+      const s = amount;
+      path.stroke(
+        [[-4.2, -3.4], [-3, -6.4], [0, -7.6], [3.2, -6.2], [3.9, -3], [2, -0.4], [0.2, 1.2], [0, 3.6]].map(
+          ([a, b]) => ({ x: x + a * s, y: y + b * s }),
+        ),
+        2.6 * s,
+      );
+      path.circle(x, y + 7.2 * s, 1.7 * s);
+      flush();
+      break;
+    }
+    case 'bang': {
+      const s = amount * (t < 0.3 ? 1 + 2.6 * hump(t / 0.3) * (1 - t / 0.3) : 1);
+      for (let i = 0; i < 2; i++) {
+        const x = 48 + i * 7.5;
+        const y = -17 - i;
+        const lean = 1 + i * 0.8;
+        path.add(x + (lean - 2) * s, y - 8 * s);
+        path.add(x + (lean + 2) * s, y - 8 * s);
+        path.add(x + s, y + 2.6 * s);
+        path.add(x - s, y + 2.6 * s);
+        path.closeContour();
+        path.circle(x - 0.4 * s, y + 6.2 * s, 1.7 * s);
+      }
+      flush();
+      break;
+    }
+    case 'dots': {
+      const p = frac(t * 0.45) * 5;
+      for (let i = 0; i < 3; i++) {
+        const s = clamp(p - i, 0, 1) * clamp((5 - p) * 2, 0, 1);
+        if (s > 0.2) path.circle(40 + i * 7, -22, 2.1 * s * amount);
+      }
+      flush();
+      break;
+    }
+    case 'snooze': {
+      const r = amount * (3.2 + 3.6 * (0.5 + 0.5 * Math.sin(t * 2)));
+      path.circle(4 + r * 0.8, 17 + r * 0.2, r);
+      path.circle(4 + r * 0.8, 17 + r * 0.2, Math.max(0, r - 1.4), true);
+      flush();
+      for (let i = 0; i < 2; i++) {
+        const p = frac(t * 0.3 + i * 0.5);
+        const z = amount * (2.4 + 2.8 * p) * Math.min(1, (1 - p) * 5);
+        const x = 38 + 18 * p + 2 * Math.sin(t * 2 + i * 2);
+        const y = -26 * p;
+        const c = [{ x: x - z, y: y - z }, { x: x + z, y: y - z }, { x: x - z, y: y + z }, { x: x + z, y: y + z }];
+        for (let k = 0; k < 3; k++) path.stroke([c[k], c[k + 1]], 1.5);
+      }
+      flush();
+      break;
+    }
+  }
 }
 
 function addOutline(path: Path2D1Bit, pts: Vec2[], split: boolean) {
@@ -552,17 +741,10 @@ function buildEye(path: Path2D1Bit, s: EyeTuple, cx: number, cy: number) {
   if (deformed) deformEye(path, cx + ox, cy + oy, hw, h * 0.5, bend, fold);
 }
 
-function buildEyeShine(path: Path2D1Bit, s: EyeTuple, cx: number, cy: number) {
+function buildEyeStar(path: Path2D1Bit, s: EyeTuple, cx: number, cy: number) {
   path.clear();
-  const [ox, oy, h, w, , , , , , , shine] = s;
-  const t = Math.min(shine, h * 0.18);
-  if (t < 0.8 || w < 6) return;
-  const hw = w * 0.5;
-  const hh = h * 0.5;
-  const gx = cx + ox - hw * 0.42;
-  const gy = cy + oy - hh * 0.42;
-  const a = Math.min(hw, hh) * 0.32;
-  path.stroke([{ x: gx - a, y: gy + a }, { x: gx + a, y: gy - a }], t);
+  const r = Math.min(s[3], s[2]) * 0.36;
+  if (s[10] > 0.5 && r > 3) addStar(path, cx + s[0], cy + s[1], r);
 }
 
 function halfEllipse(path: Path2D1Bit, cx: number, y: number, rx: number, ry: number, dir: number, hole: boolean) {
@@ -619,10 +801,10 @@ interface MouthPose {
 function buildMouthPose(path: Path2D1Bit, m: MouthPose, ax: number, ay: number) {
   path.clear();
   const n = 12;
-  const kLine = 1.3;
+  const kLine = 1.35;
   const hw = m.width * 0.5;
   if (hw < 1) return;
-  const base = ay + 3 + m.open * 0.35;
+  const base = ay + 2 + m.open * 0.4;
 
   const profile = (u: number) => {
     const u2 = u * u;
@@ -648,102 +830,107 @@ function buildMouthPose(path: Path2D1Bit, m: MouthPose, ax: number, ay: number) 
   for (let i = n; i >= 0; i--) path.add(xs[i], bot[i]);
   path.closeContour();
 
-  const kRim = 2;
-  if (m.open > 2 * kRim + 1.5 && hw > kRim + 2) {
-    const s = (hw - kRim) / hw;
-    for (let i = n; i >= 0; i--) {
-      const u = (-1 + (2 * i) / n) * s;
-      const half = Math.max(0, m.open * 0.5 * profile(u / s) - kRim);
-      path.add(ax + m.dx + u * hw, centre(u) - half);
+}
+
+function buildMouth(path: Path2D1Bit, shape: string, width: number, ax: number, ay: number) {
+  path.clear();
+  const u = width / 20;
+  const t = 2.6 * (u < 0.55 ? 0.6 : 1);
+  const curve = (x: number, y: number, w: number, rise: number) => {
+    const line: Vec2[] = [];
+    for (let i = 0; i <= 8; i++) {
+      const n = -1 + i * 0.25;
+      line.push({ x: x + n * w * 0.5, y: y + rise * (1 - n * n) });
     }
-    for (let i = 0; i <= n; i++) {
-      const u = (-1 + (2 * i) / n) * s;
-      const half = Math.max(0, m.open * 0.5 * profile(u / s) - kRim);
-      path.add(ax + m.dx + u * hw, centre(u) + half);
+    path.stroke(line, t);
+  };
+  const moon = (rx: number, ry: number) => {
+    halfEllipse(path, ax, ay, rx, ry, 1, false);
+    if (rx > 4) path.ellipse(ax, ay + ry * 0.6, rx * 0.44, ry * 0.19, true);
+  };
+  const line: Vec2[] = [];
+  switch (shape) {
+    case 'smile':
+      curve(ax, ay + 0.5, 13 * u, 4.6 * u);
+      break;
+    case 'frown':
+      curve(ax, ay + 5.5 * u, 12 * u, -4.2 * u);
+      break;
+    case 'open':
+      moon(6.6 * u, 9 * u);
+      break;
+    case 'ooo':
+      path.ellipse(ax, ay + 4 * u, 3.4 * u, 4 * u);
+      if (u > 0.7) path.ellipse(ax, ay + 4 * u, 1.3 * u, 1.8 * u, true);
+      break;
+    case 'flat':
+      path.rrect(ax - 5.5 * u, ay + 2 * u, 11 * u, t, t * 0.5);
+      break;
+    case 'uwum': {
+      const b = 4.1 * u;
+      const y = (i: number) => ay + 0.5 + 4.8 * u * HALF_CIRCLE[i].y;
+      for (let i = 12; i >= 0; i -= 2) line.push({ x: ax - b + b * HALF_CIRCLE[i].x, y: y(i) });
+      for (let i = 10; i >= 0; i -= 2) line.push({ x: ax + b + b * HALF_CIRCLE[i].x, y: y(i) });
+      path.stroke(line, t * 0.95);
+      break;
     }
-    path.closeContour();
+    case 'xdm':
+      moon(11 * u, 12 * u);
+      break;
+    case 'smirk':
+      for (let i = 0; i <= 6; i++) {
+        const n = i / 6;
+        line.push({ x: ax + (-6 + 13 * n) * u, y: ay + (3.6 + 1.6 * n - 5.4 * n * n * n) * u });
+      }
+      path.stroke(line, t);
+      break;
+    case 'zigzag':
+      for (let i = 0; i <= 6; i++) line.push({ x: ax + (-9 + 3 * i) * u, y: ay + (i & 1 ? 1 : 5) * u });
+      path.stroke(line, t * 0.9);
+      break;
+    case 'bigo':
+      path.ellipse(ax, ay + 5.5 * u, 5 * u, 6.4 * u);
+      if (u > 0.55) path.ellipse(ax, ay + 5.5 * u, 2.6 * u, 4 * u, true);
+      break;
+    case 'grin':
+      moon(9.6 * u, 10.5 * u);
+      break;
+    case 'pout':
+      curve(ax, ay + 4.8 * u, 8.5 * u, -3.8 * u);
+      break;
+    case 'wavy':
+      for (let i = 0; i <= 12; i++) {
+        const w = [0, 0.7, 1, 0.7, 0, -0.7, -1, -0.7][i & 7];
+        line.push({ x: ax + (-9 + 1.5 * i) * u, y: ay + (3 - 2.1 * w) * u });
+      }
+      path.stroke(line, t * 0.9);
+      break;
+    case 'blep':
+      halfEllipse(path, ax + 2.4 * u, ay + 4.2 * u, 3.6 * u, 5.6 * u, 1, false);
+      curve(ax, ay + 0.5, 13 * u, 4.2 * u);
+      break;
+    case 'grit':
+      path.rrect(ax - 9 * u, ay, 18 * u, 8 * u, 3 * u);
+      if (u > 0.55) {
+        for (let i = 0; i < 4; i++) path.rrect(ax + (-6.4 + 4 * i) * u, ay + 1.8 * u, 1.3, 4.6 * u, 0, true);
+      }
+      break;
+    case 'tiny':
+      path.rrect(ax - 2.4 * u, ay + 2.5 * u, 4.8 * u, t, t * 0.5);
+      break;
   }
 }
 
-function buildMouth(path: Path2D1Bit, shape: string, mw: number, ax: number, ay: number) {
-  path.clear();
-  const mx = ax - mw * 0.5;
-  const my = ay;
-
-  const curve = (base: number, k: number) => {
-    const line: Vec2[] = [];
-    for (let i = 0; i <= 10; i++) {
-      const x = mx + ((mw + 1) * i) / 10;
-      const n = (x - ax) / (mw * 0.5);
-      line.push({ x, y: my + base + n * n * k });
-    }
-    path.vstroke(line, 3);
-  };
-  const ring = (y: number, ro: number, ri: number) => {
-    path.circle(ax + 0.5, my + y, ro);
-    path.circle(ax + 0.5, my + y, ri, true);
-  };
-
-  switch (shape) {
-    case 'smile':
-      curve(5, -5);
-      break;
-    case 'frown':
-      curve(0, 4);
-      break;
-    case 'open':
-      path.rrect(mx + 4, my - 2, mw - 8, 10, 4);
-      path.rrect(mx + 6, my, mw - 12, 6, 3, true);
-      break;
-    case 'ooo':
-      ring(3.5, 5.5, 3.5);
-      break;
-    case 'flat':
-      path.rrect(mx + 2, my + 2, mw - 4, 3, 1);
-      break;
-    case 'uwum': {
-      const bump = Math.floor(mw / 4.5);
-      const line: Vec2[] = [];
-      for (let i = 0; i <= 12; i += 2) {
-        line.push({ x: ax - bump - bump * HALF_CIRCLE[i].x, y: my + 0.5 + 6 * HALF_CIRCLE[i].y });
-      }
-      for (let i = 12; i >= 0; i -= 2) {
-        line.push({ x: ax + 1 + bump + bump * HALF_CIRCLE[i].x, y: my + 0.5 + 6 * HALF_CIRCLE[i].y });
-      }
-      path.stroke(line, 2.5);
-      break;
-    }
-    case 'xdm': {
-      const rx = mw * 0.5;
-      const ry = 11;
-      halfEllipse(path, ax + 0.5, my, rx, ry, 1, false);
-      halfEllipse(path, ax + 0.5, my + 2, rx - 2.5, ry - 4.5, 1, true);
-      halfEllipse(path, ax + 0.5, my + ry - 1, rx * 0.55, 4.5, -1, false);
-      break;
-    }
-    case 'smirk':
-      path.stroke([{ x: mx, y: my + 4.5 }, { x: mx + mw, y: my + 0.5 }], 3);
-      path.circle(mx + mw + 0.5, my - 1.5, 2.5);
-      break;
-    case 'zigzag': {
-      const segs = 5;
-      const segW = Math.floor(mw / segs);
-      let px = mx;
-      const line: Vec2[] = [{ x: px, y: my + 1.5 }];
-      for (let i = 0; i < segs; i++) {
-        const nx = i === segs - 1 ? mx + mw : px + segW;
-        line.push({ x: nx, y: my + 1.5 + ((i + 1) % 2 === 0 ? 0 : 4) });
-        px = nx;
-      }
-      path.stroke(line, 3);
-      break;
-    }
-    case 'bigo':
-      ring(4.5, 8.5, 5.5);
-      break;
-    default:
-      break;
-  }
+/** Where the mouth goes: between the eyes if it fits, below them if not. */
+function mouthAnchor(l: EyeTuple, r: EyeTuple, mw: number): number {
+  const sx = EW / 40;
+  const sy = EH / 40;
+  const inner = (e: EyeTuple) => (e[0] + e[3] * 0.5 + Math.max(0, e[9])) * sx;
+  const gap = EW + ES - inner(l) - inner(r);
+  const tall = Math.max(l[2] + l[1] * 2, r[2] + r[1] * 2) * sy;
+  const between = 11 * sy;
+  const below = Math.max(between, tall * 0.5 + 1);
+  return below + (between - below) * clamp((gap - mw * 0.62) * 0.2, 0, 1);
 }
 
 interface EyeSprings {
@@ -786,6 +973,11 @@ interface Tear {
 interface FaceSnapshot {
   left: EyeTuple;
   right: EyeTuple;
+  browL: number[];
+  browR: number[];
+  cheeks: number;
+  hearts: number;
+  gape: number;
   openL: number;
   openR: number;
   squish: number;
@@ -818,10 +1010,27 @@ export class PipoMirrorEngine {
   private mouth = 'smile';
   private lastMouth = 'smile';
 
-  private leftSprings = makeEyeSprings(EXPR_PRESETS.neutral.left);
-  private rightSprings = makeEyeSprings(EXPR_PRESETS.neutral.right);
-  private leftTarget: EyeTuple = EXPR_PRESETS.neutral.left;
-  private rightTarget: EyeTuple = EXPR_PRESETS.neutral.right;
+  private leftSprings = makeEyeSprings(lookEye(LOOKS.neutral.left));
+  private rightSprings = makeEyeSprings(lookEye(LOOKS.neutral.right));
+  private leftTarget: EyeTuple = lookEye(LOOKS.neutral.left);
+  private rightTarget: EyeTuple = lookEye(LOOKS.neutral.right);
+  private brows = [0, 1].map(() => [0, 1, 2, 3].map(() => new Spring()));
+  private cheeks = new Eased();
+  private fx = 'none';
+  private fxT = 0;
+  private fxAmount = new Eased();
+  private act = 'Idle';
+  private actT = 0;
+  private actAmount = 0;
+  private pose: ActPose = actPose('Idle', 0, EYE_STYLES[0]);
+  private style = EYE_STYLES[0];
+  private mouthW = new Spring();
+  private glanceX = new Eased();
+  private glanceY = new Eased();
+  private glanceLeft = 1.5;
+  private idleActLeft = 4;
+  private flood = 0;
+  private aim = { x: 0, y: 0 };
 
   private open = new Eased();
   private openL = new Eased();
@@ -862,7 +1071,7 @@ export class PipoMirrorEngine {
   private transStyle: TransStyle = 'morph';
   private transTo = 'neutral';
   private transDir = 1;
-  private transAntic: AnticKind = 'none';
+  private transAntic = 'none';
   private transAnticDur = 0;
   private transT = 0;
   private transSwapT = 0;
@@ -877,14 +1086,9 @@ export class PipoMirrorEngine {
   private knocked = new Eased();
   private cry = new Eased();
   private spiral = 0;
-  private sobPhase = 0;
   private laughInt = 0;
   private laughRem = 0;
   private laughPhase = 0;
-  private confusedInt = 0;
-  private confusedRem = 0;
-  private confusedPhase = 0;
-  private sleepAmt = new Eased();
   private tears: Tear[] = [
     { wait: 0.1, grow: 0, y: 0, v: 0, falling: false },
     { wait: 0.45, grow: 0, y: 0, v: 0, falling: false },
@@ -892,11 +1096,6 @@ export class PipoMirrorEngine {
 
   private eyeLocalX: [number, number] = [-23, 23];
   private eyeLocalBottom: [number, number] = [18, 18];
-  private eyeBox: { x: number; y: number; w: number; h: number }[] = [
-    { x: 20, y: 14, w: 36, h: 36 },
-    { x: 72, y: 14, w: 36, h: 36 },
-  ];
-
   constructor() {
     this.open.set(1);
     this.openL.set(1);
@@ -907,6 +1106,7 @@ export class PipoMirrorEngine {
     this.dirOpen.snap(1);
     this.mouthPop.snap(1);
     this.mpWidth.snap(1);
+    this.mouthW.snap(20);
   }
 
   wakeInstant() {
@@ -967,31 +1167,24 @@ export class PipoMirrorEngine {
     if (this.uwu.tgt > 0.5) return 'uwu';
     if (this.cry.tgt > 0.5) return 'cry';
     if (this.laughInt > 0.1) return 'joy';
-    return EXPR_PRESETS[this.expr] ? this.expr : 'neutral';
+    return LOOKS[this.expr] ? this.expr : 'neutral';
   }
 
   private applyTargets() {
     this.shownKey = this.resolveTargetKey();
-    const p = EXPR_PRESETS[this.shownKey] ?? EXPR_PRESETS.neutral;
-    this.leftTarget = p.left;
-    this.rightTarget = p.right;
+    const p = lookOf(this.shownKey);
+    this.leftTarget = styleEye(lookEye(p.left), this.style);
+    this.rightTarget = styleEye(lookEye(p.right), this.style);
   }
 
   private setExpression(next: string) {
-    const key = EXPR_PRESETS[next] ? next : 'neutral';
+    const key = LOOKS[next] ? next : 'neutral';
     this.love.tgt = key === 'love' ? 1 : 0;
     this.heart.tgt = key === 'love' ? 1 : 0;
     this.uwu.tgt = key === 'uwu' ? 1 : 0;
     this.xd.tgt = key === 'xd' ? 1 : 0;
     this.knocked.tgt = key === 'knocked' ? 1 : 0;
     this.cry.tgt = key === 'cry' ? 1 : 0;
-    this.sleepAmt.tgt = key === 'sleepy' ? 1 : 0;
-    if (key === 'confused' && this.expr !== 'confused') {
-      this.confusedInt = 1;
-      this.confusedRem = 1.2;
-      this.confusedPhase = 0;
-    }
-
     if (key === this.expr) return;
     if (this.transActive && !this.transSwapped) {
       this.transTo = key;
@@ -1007,6 +1200,7 @@ export class PipoMirrorEngine {
       this.transPref >= 1 && this.transPref <= 4
         ? styleMap[this.transPref]
         : autoStyle(this.expr, key);
+    if (!this.transPref && this.style.shutter && this.transStyle === 'morph') this.transStyle = 'wipe';
     if (this.transStyle === 'slide') {
       this.transDir = this.slideCounter++ & 1 ? 1 : -1;
     } else if (this.gazeX.cur > 0.1) {
@@ -1016,9 +1210,8 @@ export class PipoMirrorEngine {
     } else {
       this.transDir = Math.random() < 0.5 ? -1 : 1;
     }
-    const preset = EXPR_PRESETS[key] ?? EXPR_PRESETS.neutral;
     const ownMotion = this.transStyle === 'turn' || this.transStyle === 'slide';
-    this.transAntic = ownMotion ? 'none' : preset.antic;
+    this.transAntic = ownMotion ? 'none' : lookOf(key).antic;
     this.transAnticDur = this.transAntic !== 'none' || this.transStyle === 'turn' ? 0.11 : 0;
   }
 
@@ -1033,20 +1226,25 @@ export class PipoMirrorEngine {
     this.transSwapT = this.transT;
   }
 
-  private snapshotFace(cfg: MirrorConfig): FaceSnapshot {
-    const lid = Math.max(0, this.dirOpen.x);
+  private snapshotFace(): FaceSnapshot {
+    const lid = Math.max(0, this.dirOpen.x) * (1 + (this.pose.open - 1) * this.actAmount);
     return {
       left: readEyeSprings(this.leftSprings),
       right: readEyeSprings(this.rightSprings),
+      browL: this.brows[0].map((s) => s.x),
+      browR: this.brows[1].map((s) => s.x),
+      cheeks: this.cheeks.cur,
+      hearts: this.love.cur > 0.05 ? this.heart.cur : 0,
+      gape: this.pose.mouth * this.actAmount,
       openL: this.open.cur * this.openL.cur * lid,
       openR: this.open.cur * this.openR.cur * lid,
       squish: this.squish.cur,
-      mouth: this.knocked.cur > 0.5 ? 'ooo' : this.xd.tgt > 0.5 ? 'xdm' : this.uwu.tgt > 0.5 ? 'uwum' : this.mouth,
+      mouth: this.mouth,
       dizzy: this.knocked.cur,
       spin: this.spiral,
       posed: this.posed,
       pose: {
-        width: cfg.mw * this.mpWidth.x,
+        width: this.mouthW.x * 0.68 * this.mpWidth.x,
         open: Math.max(0, this.mpOpen.x),
         curve: this.mpCurve.x,
         round: clamp(this.mpRound.x, 0, 1),
@@ -1066,13 +1264,19 @@ export class PipoMirrorEngine {
     this.transPref = clamp(cfg.transitionStyle ?? 0, 0, 4);
     this.fb.clear();
 
+    if (styleOf(cfg.style) !== this.style) {
+      this.style = styleOf(cfg.style);
+      this.faceSY.v += 2.6;
+      this.faceSX.v -= 1.6;
+      this.mouthPop.snap(0.3);
+      this.open.cur = 0;
+    }
+    const st = this.style;
+
     if (!cfg.power) {
       // Powered-off silhouette matching Pipo's resting screen
-      const ew = Math.min(42, cfg.ew);
-      const eh = 3;
-      const lx = (OLED_W - (ew * 2 + cfg.es)) * 0.5;
-      this.fb.fillRect(lx, OLED_H * 0.5 - 1, ew, eh, 1);
-      this.fb.fillRect(lx + ew + cfg.es, OLED_H * 0.5 - 1, ew, eh, 1);
+      const w = 27 * this.style.w;
+      for (const cx of EYE_CX) this.fb.fillRect(OLED_W * 0.5 + cx - w * 0.5, OLED_H * 0.5 - 1, w, 3, 1);
       return;
     }
 
@@ -1093,12 +1297,6 @@ export class PipoMirrorEngine {
       this.laughPhase += dt;
     } else if (this.laughInt > 0) {
       this.laughInt = Math.max(0, this.laughInt - dt * 3);
-    }
-    if (this.confusedRem > 0) {
-      this.confusedRem -= dt;
-      this.confusedPhase += dt;
-    } else if (this.confusedInt > 0) {
-      this.confusedInt = Math.max(0, this.confusedInt - dt * 3);
     }
     if (this.mouthAnimLeft > 0) {
       this.mouthAnimLeft -= dt;
@@ -1138,8 +1336,8 @@ export class PipoMirrorEngine {
           dYawZeta = 0.8;
           slideNew = -this.transDir * 3;
         } else if (this.transAntic === 'squint') {
-          dOpen = 0.55;
-          dOpenOmega = 40;
+          dOpen = 0.1;
+          dOpenOmega = 46;
           dOpenZeta = 1;
         }
         if (this.transStyle === 'turn') {
@@ -1189,7 +1387,7 @@ export class PipoMirrorEngine {
           }
         } else if (this.transStyle === 'slide') {
           if (!this.transSwapped) {
-            this.oldFace = this.snapshotFace(cfg);
+            this.oldFace = this.snapshotFace();
             this.swapNow(true);
           }
           const p = clamp(sinceSwap / 0.34, 0, 1);
@@ -1216,8 +1414,8 @@ export class PipoMirrorEngine {
     // Eased parameters
     this.gazeX.tgt = clamp(cfg.lookX, -1, 1);
     this.gazeY.tgt = clamp(cfg.lookY, -1, 1);
-    this.gazeX.step(10, dt);
-    this.gazeY.step(10, dt);
+    this.gazeX.step(st.gazeSpeed, dt);
+    this.gazeY.step(st.gazeSpeed, dt);
 
     if (cfg.breathingEnabled) {
       this.breathPhase += dt * cfg.breathingSpeed * Math.PI * 2;
@@ -1239,13 +1437,18 @@ export class PipoMirrorEngine {
         this.open.tgt = 1;
         this.openL.tgt = 1;
         this.openR.tgt = 1;
-        this.blinkCooldown = 2.4 + Math.random() * 2.8;
+        this.blinkCooldown = Math.max(1, st.blinkEvery + (Math.random() * 2 - 0.5) * 3);
+        if (st.jelly) {
+          this.faceSY.v -= 2.4;
+          this.faceSX.v += 1.8;
+        }
       }
     }
 
-    this.open.step(14, dt);
-    this.openL.step(14, dt);
-    this.openR.step(14, dt);
+    this.open.step(st.blinkSpeed, dt);
+    this.openL.step(st.blinkSpeed, dt);
+    this.openR.step(st.blinkSpeed, dt);
+    this.mouthW.step(20 * st.mouth, 14, 0.6, dt);
     this.squish.step(10, dt);
 
     this.love.step(8, dt);
@@ -1255,11 +1458,10 @@ export class PipoMirrorEngine {
     this.xd.step(10, dt);
     this.knocked.step(8, dt);
     this.cry.step(7, dt);
-    this.sleepAmt.step(4, dt);
     this.spiral += dt * 5.2;
 
+    this.flood = clamp(this.flood + dt * (this.cry.tgt > 0.5 ? 0.14 : -1.6), 0, 1);
     if (this.cry.cur > 0.05) {
-      this.sobPhase += dt * 3.9;
       for (const tear of this.tears) {
         if (tear.wait > 0) {
           tear.wait -= dt;
@@ -1287,8 +1489,20 @@ export class PipoMirrorEngine {
     this.updateMouthPose(dt);
 
     // Step shape & pose springs
-    stepEyeSprings(this.leftSprings, this.leftTarget, 22, 0.72, dt);
-    stepEyeSprings(this.rightSprings, this.rightTarget, 22, 0.72, dt);
+    stepEyeSprings(this.leftSprings, this.leftTarget, st.omega, st.zeta, dt);
+    stepEyeSprings(this.rightSprings, this.rightTarget, st.omega, st.zeta, dt);
+    const look = lookOf(this.shownKey);
+    const browL = styleBrow(look.browL, st);
+    const browR = styleBrow(look.browR, st);
+    for (let k = 0; k < 4; k++) {
+      this.brows[0][k].step(browL[k], st.omega * 0.77, st.zeta, dt);
+      this.brows[1][k].step(browR[k], st.omega * 0.77, st.zeta, dt);
+    }
+    this.cheeks.tgt = Math.max(st.blush, look.cheeks / 10);
+    this.cheeks.step(6, dt);
+    this.updateAct(dt);
+    const a = this.actAmount;
+    this.aim = { x: this.gazeX.cur + this.glanceX.cur, y: this.gazeY.cur + this.glanceY.cur };
     this.faceSX.step(dSX, dScaleOmega, dScaleZeta, dt);
     this.faceSY.step(dSY, dScaleOmega, dScaleZeta, dt);
     this.dirOpen.step(dOpen, dOpenOmega, dOpenZeta, dt);
@@ -1299,62 +1513,129 @@ export class PipoMirrorEngine {
     const driftPitch = Math.sin(this.time * 0.29 + 2) * 2 * d;
     const driftRoll = Math.sin(this.time * 0.21 + 0.5) * 1.5 * d;
 
-    const yawT = this.gazeX.cur * 42 * d + driftYaw + dYaw;
-    let pitchT = -this.gazeY.cur * 22 * d + driftPitch;
-    let rollT = driftRoll;
-    if (this.confusedInt > 0.05) rollT += Math.sin(this.confusedPhase * 4) * 7 * this.confusedInt * d;
+    const yawT = this.aim.x * 44 * d + driftYaw + dYaw + this.pose.yaw * a * d;
+    let pitchT = -this.aim.y * 22 * d + driftPitch;
+    let rollT = driftRoll + this.pose.roll * a * d * 1.6;
     if (this.knocked.cur > 0.05) rollT += Math.sin(this.spiral * 0.5) * 9 * this.knocked.cur * d;
-    rollT += Math.sin(this.time * 3) * 5 * this.uwu.cur * d;
-    pitchT += Math.sin(this.time * 17) * 5 * this.xd.cur * d;
     if (this.laughInt > 0.05) pitchT += Math.sin(this.laughPhase * 20) * 5 * this.laughInt * d;
-    pitchT -= 10 * this.sleepAmt.cur * d;
-    if (this.cry.cur > 0.05) pitchT += 6 * Math.pow(Math.max(0, Math.sin(this.sobPhase)), 6) * this.cry.cur * d;
     if (this.posed) pitchT += this.mpOpen.x * 0.5 * d;
 
-    const preset = EXPR_PRESETS[this.expr] ?? EXPR_PRESETS.neutral;
-    const zT = (preset.lean + this.love.cur * 6) * d;
+    const zT = look.lean * d;
 
     this.yaw.step(yawT, dYawOmega, dYawZeta, dt);
     this.pitch.step(pitchT, 16, 0.7, dt);
     this.roll.step(rollT, 14, 0.6, dt);
     this.z.step(zT, 9, 0.6, dt);
 
-    const maxGazeX = (OLED_W - cfg.ew * 2 - cfg.es) * 0.5;
-    const maxGazeY = (OLED_H - cfg.eh) * 0.5;
+    const maxGazeX = (OLED_W - EW * 2 - ES) * 0.5;
+    const maxGazeY = (OLED_H - EH) * 0.5;
     const translate = 1 - 0.35 * d;
     const basePose: HeadPose = {
       yaw: this.yaw.x,
       pitch: this.pitch.x,
       roll: this.roll.x,
       z: this.z.x,
-      tx: this.gazeX.cur * maxGazeX * translate,
-      ty: this.gazeY.cur * maxGazeY * translate - Math.abs(Math.sin(this.time * 8.5)) * 1.5 * this.xd.cur,
-      sx: this.faceSX.x,
-      sy: this.faceSY.x,
+      tx: this.aim.x * maxGazeX * translate + this.pose.x * a,
+      ty: this.aim.y * maxGazeY * translate + this.pose.y * a + (this.laughInt > 0.1 ? Math.sin(this.laughPhase * 20) * 2 * this.laughInt : 0),
+      sx: this.faceSX.x * (1 + this.pose.sx * a),
+      sy: this.faceSY.x * (1 + this.pose.sy * a),
     };
 
     if (drawOld && this.oldFace) {
       this.renderFace(this.oldFace, basePose, slideOld, cfg, false);
     }
-    this.renderFace(this.snapshotFace(cfg), basePose, slideNew, cfg, true);
+    this.renderFace(this.snapshotFace(), basePose, slideNew, cfg, true);
 
-    if (this.love.cur >= 0.1) {
-      this.drawLoveOverlay();
-    } else if (this.uwu.cur >= 0.3) {
-      this.drawBlush(this.uwu.cur, basePose);
+    if (this.cry.cur >= 0.3) this.drawTears(basePose);
+    // The symbols follow the head loosely, so they stay on the screen.
+    this.proj.setup(
+      {
+        yaw: basePose.yaw * 0.35, pitch: basePose.pitch, roll: basePose.roll * 0.35, z: 0,
+        tx: basePose.tx * 0.35, ty: Math.min(4, basePose.ty * 0.35), sx: 1, sy: 1,
+      },
+      OLED_W * 0.5,
+      OLED_H * 0.5,
+    );
+    const wide = this.fx === 'snooze' ? clamp(1 - this.pose.mouth * a * 0.3, 0, 1) : 1;
+    drawFx(this.fx, this.fxT, this.fxAmount.cur * wide, (p, mode) => {
+      this.proj.projectPath(p, 0);
+      this.fb.fill(p, mode);
+    });
+    this.drawFlood();
+  }
+
+  /** Plays the look's act, swaps its symbol, and glances about when idle. */
+  private updateAct(dt: number) {
+    const look = lookOf(this.shownKey);
+    const st = this.style;
+    let act = styledAct(look.act, st);
+    const idling =
+      look.act === 'Idle' && this.gazeX.tgt === 0 && this.gazeY.tgt === 0 && !this.transActive && this.mouthAnim === 0;
+    if (look.act === 'Idle') {
+      // One loop of a small act, then a random while of just looking about.
+      act = 'Idle';
+      const loop = ACTS[this.act];
+      if (!idling) {
+        this.idleActLeft = Math.max(this.idleActLeft, 2);
+      } else if (this.act !== 'Idle' && this.idleActLeft < 0) {
+        if (this.actT < loop[loop.length - 1][0] / 20) act = this.act;
+        else this.idleActLeft = 5 + Math.random() * 9;
+      } else if ((this.idleActLeft -= dt) < 0) {
+        const extras = ['Puzzle', 'Swoon', 'Peer', 'Wiggle'];
+        act = Math.random() < 0.6 ? st.idle : extras[Math.floor(Math.random() * extras.length)];
+      }
     }
-    if (this.cry.cur >= 0.3) {
-      this.drawTears(basePose);
+    if (act !== this.act) {
+      this.act = act;
+      this.actT = 0;
+      this.actAmount = 0;
     }
+    if (!this.transActive || this.transSwapped) {
+      this.actT += dt * st.pace;
+      this.actAmount = Math.min(1, this.actAmount + dt * 5);
+    }
+    this.pose = actPose(this.act, this.actT, st);
+
+    if (this.fx !== look.fx) {
+      this.fxAmount.tgt = 0;
+      if (this.fxAmount.cur < 0.08 || this.fx === 'none') {
+        this.fx = look.fx;
+        this.fxT = 0;
+        this.fxAmount.cur = 0;
+      }
+    }
+    if (this.fx === look.fx) this.fxAmount.tgt = look.fx === 'none' ? 0 : 1;
+    this.fxT += dt;
+    this.fxAmount.step(this.fxAmount.tgt > 0 ? 7 : 18, dt);
+
+    this.glanceLeft -= dt;
+    if (!idling || this.act !== 'Idle') {
+      this.glanceX.tgt = this.glanceY.tgt = 0;
+      this.glanceLeft = Math.max(this.glanceLeft, 0.4);
+    } else if (this.glanceLeft <= 0) {
+      const between = (lo: number, hi: number) => lo + (hi - lo) * Math.random();
+      const away = this.glanceX.tgt !== 0 || this.glanceY.tgt !== 0;
+      if (away && Math.random() < 0.55) {
+        this.glanceX.tgt = this.glanceY.tgt = 0;
+        this.glanceLeft = between(0.8, 3.6);
+      } else {
+        const x = between(-0.62, 0.62);
+        if (Math.abs(x - this.glanceX.tgt) > 0.55 && Math.random() < 0.45) this.open.cur = 0;
+        this.glanceX.tgt = x;
+        this.glanceY.tgt = between(-0.42, 0.3);
+        this.glanceLeft = Math.random() < 0.35 ? between(0.16, 0.4) : between(0.6, 2.4);
+      }
+    }
+    this.glanceX.step(14, dt);
+    this.glanceY.step(14, dt);
   }
 
   private updateMouthPose(dt: number) {
     const laughing = this.laughInt > 0.1;
-    const crying = this.cry.tgt > 0.5;
-    const active = this.mouthAnim !== 0 || laughing || crying;
+    const active = this.mouthAnim !== 0 || laughing;
 
     let restCurve = 0;
-    if (this.mouth === 'smile') restCurve = 5;
+    if (['smile', 'grin', 'uwum'].includes(this.mouth)) restCurve = 4.5;
     if (this.mouth === 'frown') restCurve = -4;
 
     if (active && !this.posed) {
@@ -1422,14 +1703,6 @@ export class PipoMirrorEngine {
       curve = -1;
       width = 1.05;
       this.mouthPhase += dt * 16;
-    } else if (crying) {
-      const sob = Math.pow(Math.max(0, Math.sin(this.sobPhase)), 6);
-      wave = 1;
-      curve = -4;
-      open = 5 * sob;
-      round = 0.6;
-      width = 0.9;
-      this.mouthPhase += dt * 12;
     }
 
     this.mouthWave += (wave - this.mouthWave) * Math.min(1, dt * 10);
@@ -1449,42 +1722,24 @@ export class PipoMirrorEngine {
     const pose: HeadPose = { ...basePose, tx: basePose.tx + offsetX };
     this.proj.setup(pose, OLED_W * 0.5, OLED_H * 0.5);
 
-    const sx = cfg.ew / 40;
-    const sy = (cfg.eh / 40) * face.squish;
-    const rs = Math.min(sx, sy);
-
+    const sx = EW / 40;
+    const sy = (EH / 40) * face.squish;
     const eyeCenterY = 0;
-    const leftX = (OLED_W - (cfg.ew + cfg.es + cfg.ew)) * 0.5;
-    const eyeCX: [number, number] = [
-      leftX + cfg.ew * 0.5 - OLED_W * 0.5,
-      leftX + cfg.ew + cfg.es + cfg.ew * 0.5 - OLED_W * 0.5,
-    ];
+    const eyeCX = EYE_CX;
 
     const rim = this.edgeMode !== 0 && (Math.abs(pose.yaw) > 3 || Math.abs(pose.pitch) > 3);
     const rimFill: FillMode = this.edgeMode === 2 ? 'solid' : 'dither50';
     const rimZ = 3 + 9 * this.depth;
-    const spiralR = Math.min(cfg.ew, cfg.eh) * 0.46;
+    const spiralR = Math.min(EW, EH) * 0.46;
 
-    if (primary) this.drawDizzyStars(face, eyeCenterY, spiralR, cfg, false);
+    if (primary) this.drawDizzyStars(face, eyeCenterY, spiralR, false);
 
     const path = new Path2D1Bit();
     for (let i = 0; i < 2; i++) {
       const s = i ? face.right : face.left;
       const op = i ? face.openR : face.openL;
       const mirror = i ? -1 : 1;
-      const scaled: EyeTuple = [
-        s[0] * sx * mirror,
-        s[1] * sy,
-        Math.max(1, s[2] * sy * op),
-        s[3] * sx,
-        s[4] * mirror,
-        s[5] * mirror,
-        Math.max(0, s[6] * rs),
-        Math.max(0, s[7] * rs),
-        s[8] * sy,
-        s[9] * sx * mirror,
-        s[10] * sy * op,
-      ];
+      const scaled = scaleEye(s, sx, sy, op, mirror, this.style.shutter);
 
       buildEye(path, scaled, eyeCX[i], eyeCenterY);
       if (primary) {
@@ -1506,6 +1761,19 @@ export class PipoMirrorEngine {
       this.proj.projectPath(front, 0);
       this.fb.fill(front, 'solid');
 
+      if (face.hearts > 0.05) {
+        const beat = 1 + Math.sin(this.heartPulse) * 0.06;
+        const heart = new Path2D1Bit();
+        addHeart(heart, eyeCX[i] + scaled[0], eyeCenterY, face.hearts * beat * 0.98 * Math.min(sx, sy));
+        if (rim) {
+          const back = heart.clone();
+          this.proj.projectPath(back, -rimZ * 0.6);
+          this.fb.fill(back, rimFill);
+        }
+        this.proj.projectPath(heart, 0);
+        this.fb.fill(heart, 'solid');
+      }
+
       if (face.dizzy > 0.05) {
         const sp = new Path2D1Bit();
         addSpiral(sp, eyeCX[i], eyeCenterY, spiralR * face.dizzy, i ? Math.PI - face.spin : face.spin, i ? -1 : 1, 2.4);
@@ -1518,33 +1786,38 @@ export class PipoMirrorEngine {
         this.fb.fill(sp, 'solid');
       }
 
-      if (primary) {
-        const fb = front.bounds();
-        this.eyeBox[i] = { x: fb.x0, y: fb.y0, w: Math.max(1, fb.x1 - fb.x0), h: Math.max(1, fb.y1 - fb.y0) };
-      }
-
-      if (scaled[10] >= 0.8 && op > 0.25) {
-        const glint = new Path2D1Bit();
-        buildEyeShine(glint, scaled, eyeCX[i], eyeCenterY);
-        this.proj.projectPath(glint, 0);
-        this.fb.fill(glint, 'clear');
+      const put = (p: Path2D1Bit, mode: FillMode) => {
+        this.proj.projectPath(p, 0);
+        this.fb.fill(p, mode);
+      };
+      const extra = new Path2D1Bit();
+      buildEyeStar(extra, scaled, eyeCX[i], eyeCenterY);
+      put(extra, 'clear');
+      buildBrow(extra, i ? face.browR : face.browL, eyeCX[i], eyeCenterY, sx, sy, mirror);
+      put(extra, 'solid');
+      if (face.cheeks > 0.1) {
+        extra.clear();
+        extra.ellipse(
+          eyeCX[i] - 19 * sx * mirror, eyeCenterY + 15 * sy,
+          6.5 * sx * face.cheeks, 3.2 * sy * Math.min(1, face.cheeks * 1.3),
+        );
+        put(extra, 'dither50');
       }
     }
 
-    if (primary) this.drawDizzyStars(face, eyeCenterY, spiralR, cfg, true);
+    if (primary) this.drawDizzyStars(face, eyeCenterY, spiralR, true);
 
     if (cfg.mouth !== 'none') {
-      const extent = (e: EyeTuple) => {
-        const cup = Math.max(0, -e[8]);
-        const lift = Math.min(0, e[1]) * Math.min(1, cup * 0.25);
-        return (e[2] + 2 * (cup + lift)) * sy;
-      };
-      const ay = eyeCenterY + Math.max(extent(face.left), extent(face.right), 2 * spiralR * face.dizzy) * 0.5 + 3.5;
+      const ay = eyeCenterY + mouthAnchor(face.left, face.right, this.mouthW.x);
       const mPath = new Path2D1Bit();
-      if (face.posed) {
+      if (face.gape > 1.5 && !face.posed) {
+        const r = face.gape * 0.5;
+        mPath.ellipse(0, ay + r, r * 0.95, r);
+        if (r > 4) mPath.ellipse(0, ay + r * 1.35, r * 0.45, r * 0.3, true);
+      } else if (face.posed) {
         buildMouthPose(mPath, face.pose, 0, ay);
       } else {
-        buildMouth(mPath, face.mouth, cfg.mw, 0, ay);
+        buildMouth(mPath, face.mouth, this.mouthW.x, 0, ay);
       }
       if (this.mouthPop.x < 0.999 || this.mouthPop.x > 1.001) {
         const pop = Math.max(0.05, this.mouthPop.x);
@@ -1560,9 +1833,9 @@ export class PipoMirrorEngine {
     }
   }
 
-  private drawDizzyStars(face: FaceSnapshot, eyeCY: number, spiralR: number, cfg: MirrorConfig, front: boolean) {
+  private drawDizzyStars(face: FaceSnapshot, eyeCY: number, spiralR: number, front: boolean) {
     if (face.dizzy < 0.05) return;
-    const orbitX = (cfg.ew + cfg.es) * 0.8;
+    const orbitX = (EW + ES) * 0.8;
     const orbitY = eyeCY - spiralR - 6;
     for (let k = 0; k < 3; k++) {
       const a = face.spin * 0.35 + k * 2.0943951;
@@ -1575,33 +1848,18 @@ export class PipoMirrorEngine {
     }
   }
 
-  private drawLoveOverlay() {
-    if (this.heart.cur >= 0.9) {
-      for (const b of this.eyeBox) this.fb.fillRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12, 0);
-    }
-    const pulse = 1 + Math.sin(this.heartPulse) * 0.15;
-    const s = Math.max(0.65, this.heart.cur * pulse * 0.92);
-    for (const b of this.eyeBox) {
-      const cx = b.x + b.w * 0.5;
-      const cy = b.y + b.h * 0.5;
+  private drawFlood() {
+    if (this.flood < 0.03) return;
+    const top = OLED_H - 15 * this.flood;
+    for (let layer = 0; layer < 2; layer++) {
       const p = new Path2D1Bit();
-      for (const h of HEART_PTS) p.add(cx + 0.5 + h.x * s, cy + 0.5 + h.y * s + 2 * s);
+      for (let i = 0; i <= 16; i++) {
+        p.add(i * 8, top + layer * 3 + 1.7 * Math.sin(i * 0.9 + this.time * (layer ? 3.1 : -2.4)));
+      }
+      p.add(OLED_W, OLED_H);
+      p.add(0, OLED_H);
       p.closeContour();
-      this.fb.fill(p, 'solid');
-    }
-    this.drawBlush(this.love.cur, { yaw: this.yaw.x, pitch: this.pitch.x, roll: this.roll.x, z: this.z.x, tx: 0, ty: 0, sx: 1, sy: 1 });
-  }
-
-  private drawBlush(amount: number, pose: HeadPose) {
-    if (amount < 0.3) return;
-    this.proj.setup(pose, OLED_W * 0.5, OLED_H * 0.5);
-    const limit = OLED_H * 0.5 - 4;
-    for (let i = 0; i < 2; i++) {
-      const side = i ? 1 : -1;
-      const p = new Path2D1Bit();
-      p.ellipse(this.eyeLocalX[i] + side * 12, Math.min(this.eyeLocalBottom[i] + 4, limit), 6 * amount, 2.6);
-      this.proj.projectPath(p, 0);
-      this.fb.fill(p, 'dither50');
+      this.fb.fill(p, layer ? 'dither50' : 'dither25');
     }
   }
 
@@ -1647,41 +1905,49 @@ function pathToSvg(path: Path2D1Bit, dx: number, dy: number): string {
  */
 export function faceSvgPath(
   expression: string,
-  mouth = 'smile',
-  size: { ew: number; eh: number; es: number; mw: number } = { ew: 36, eh: 36, es: 10, mw: 20 },
-): { eyes: string; mouth: string } {
-  const face = EXPR_PRESETS[expression] ?? EXPR_PRESETS.neutral;
-  const sx = size.ew / 40;
-  const sy = size.eh / 40;
-  const rs = Math.min(sx, sy);
-  const leftX = (OLED_W - (size.ew * 2 + size.es)) * 0.5;
-  const eyeCX = [leftX + size.ew * 0.5 - OLED_W * 0.5, leftX + size.ew * 1.5 + size.es - OLED_W * 0.5];
+  mouth = mouthForExpression(expression),
+  style = 0,
+): { eyes: string; mouth: string; cheeks: string } {
+  const look = lookOf(expression);
+  const st = styleOf(style);
+  const left = styleEye(lookEye(look.left), st);
+  const right = styleEye(lookEye(look.right), st);
+  const sx = EW / 40;
+  const sy = EH / 40;
+  const eyeCX = EYE_CX;
+  const at = (p: Path2D1Bit) => pathToSvg(p, OLED_W * 0.5, OLED_H * 0.5);
 
   let eyes = '';
   let mouthD = '';
+  let cheeks = '';
   const path = new Path2D1Bit();
   for (let i = 0; i < 2; i++) {
-    const s = i ? face.right : face.left;
     const mirror = i ? -1 : 1;
-    buildEye(
-      path,
-      [s[0] * sx * mirror, s[1] * sy, Math.max(1, s[2] * sy), s[3] * sx, s[4] * mirror, s[5] * mirror,
-        s[6] * rs, s[7] * rs, s[8] * sy, s[9] * sx * mirror, s[10] * sy],
-      eyeCX[i],
-      0,
-    );
-    eyes += pathToSvg(path, OLED_W * 0.5, OLED_H * 0.5);
+    const eye = scaleEye(i ? right : left, sx, sy, 1, mirror, st.shutter);
+    if (expression === 'love') {
+      path.clear();
+      addHeart(path, eyeCX[i] + eye[0], 0, 0.98 * Math.min(sx, sy));
+      eyes += at(path);
+    } else {
+      buildEye(path, eye, eyeCX[i], 0);
+      eyes += at(path);
+      // Wound the other way, so the nonzero fill leaves holes.
+      buildEyeStar(path, eye, eyeCX[i], 0);
+      path.reverse();
+      eyes += at(path);
+    }
+    buildBrow(path, styleBrow(i ? look.browR : look.browL, st), eyeCX[i], 0, sx, sy, mirror);
+    eyes += at(path);
+    if (look.cheeks || st.blush) {
+      path.clear();
+      path.ellipse(eyeCX[i] - 19 * sx * mirror, 15 * sy, 6.5 * sx, 3.2 * sy);
+      cheeks += at(path);
+    }
   }
 
   if (mouth !== 'none') {
-    const extent = (e: EyeTuple) => {
-      const cup = Math.max(0, -e[8]);
-      const lift = Math.min(0, e[1]) * Math.min(1, cup * 0.25);
-      return (e[2] + 2 * (cup + lift)) * sy;
-    };
-    const ay = Math.max(extent(face.left), extent(face.right)) * 0.5 + 3.5;
-    buildMouth(path, mouth, size.mw, 0, ay);
-    mouthD = pathToSvg(path, OLED_W * 0.5, OLED_H * 0.5);
+    buildMouth(path, mouth, 20 * st.mouth, 0, mouthAnchor(left, right, 20 * st.mouth));
+    mouthD = at(path);
   }
-  return { eyes, mouth: mouthD };
+  return { eyes, mouth: mouthD, cheeks };
 }

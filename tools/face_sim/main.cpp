@@ -1,10 +1,10 @@
 // Host simulator for the Pipo face engine.
 //
-//   face_sim <scenario> <out.bin> [depth 0-100] [transition 0-4] [edges 0-2]
+//   face_sim <scenario> <out.bin> [depth 0-100] [transition 0-4] [edges 0-2] [eye style 0-2]
 //
 // Writes one 1024-byte u8g2 frame per rendered frame (~30 FPS) to
 // out.bin; render.py turns that into a GIF and a contact sheet.
-// Scenarios: tour, gaze, fx, trio, sleep, gallery, pick:<expr>[=<mouth>],...,
+// Scenarios: tour, gaze, fx, trio, sleep, gallery, acts, pick:<expr>[=<mouth>],...,
 // morph:<from>,<to>, bench.
 // Labelled frames are listed in out.bin.labels ("<frame> <name>").
 
@@ -65,10 +65,7 @@ struct Sim {
   void expr(int mood, int gaze, int mouth, Expression e) {
     eyes.reset_emotions();
     eyes.set_curiosity(false);
-    eyes.set_hflicker(false, 0);
-    eyes.set_vflicker(false, 0);
     eyes.set_sweat(false);
-    eyes.set_idle_mode(false);
     eyes.set_eyebrows(false);
     eyes.set_knocked(false);
     eyes.set_position(0);
@@ -95,11 +92,11 @@ int main(int argc, char** argv) {
   const std::string label_path = std::string(argv[2]) + ".labels";
   sim.labels = std::fopen(label_path.c_str(), "w");
   sim.eyes.begin();
-  sim.eyes.set_autoblinker(true, 3.0f, 3.0f);
 #ifndef SIM_OLD_ENGINE
   if (argc > 3) sim.eyes.set_depth_amount(std::atoi(argv[3]) / 100.0f);
   if (argc > 4) sim.eyes.set_transition_style(std::atoi(argv[4]));
   if (argc > 5) sim.eyes.set_eye_edges(std::atoi(argv[5]));
+  if (argc > 6) sim.eyes.set_eye_style(std::atoi(argv[6]));
 #endif
   sim.run_ms(800);
 
@@ -205,9 +202,33 @@ int main(int argc, char** argv) {
       sim.run_ms(1500);
       sim.label(expr_name(e));
     }
+  } else if (scenario == "idle") {
+    // A minute of neutral: random looks and small acts.
+    sim.run_ms(60000);
+  } else if (scenario == "acts") {
+    // Every look, effects included, playing its act; six labelled frames each.
+    const auto play = [&](const char* name, const std::function<void()>& effect, Expression e) {
+      sim.expr(DEFAULT, 0, 1, e);
+      if (effect) effect();
+      for (int i = 0; i < 6; ++i) {
+        sim.run_ms(560);
+        sim.label(std::string(name) + " " + std::to_string((i + 1) * 560));
+      }
+    };
+    for (int e = 0; e < EXPR_COUNT; ++e) play(expr_name(e), nullptr, static_cast<Expression>(e));
+    play("uwu", [&] { sim.eyes.trigger_uwu(); }, EXPR_NORMAL);
+    play("xd", [&] { sim.eyes.trigger_xd(); }, EXPR_NORMAL);
+    play("knocked", [&] { sim.eyes.set_knocked(true); }, EXPR_NORMAL);
+    play("cry", [&] { sim.eyes.anim_cry(); }, EXPR_NORMAL);
+    play("love", [&] { sim.eyes.anim_love(); }, EXPR_NORMAL);
+    play("curious", [&] { sim.eyes.set_curiosity(true); }, EXPR_NORMAL);
+    play("confused", [&] { sim.eyes.anim_confused(); }, EXPR_NORMAL);
+    play("nervous", [&] { sim.eyes.set_sweat(true); }, EXPR_WORRIED);
+    play("raised", [&] { sim.eyes.set_eyebrows(true); }, EXPR_NORMAL);
+    play("laugh", [&] { sim.eyes.anim_laugh(); }, EXPR_NORMAL);
   } else if (scenario.rfind("pick:", 0) == 0) {
     // pick:<expr>[=<mouth>],... — settled frame of each, with its mouth
-    // type (1-based, as in the BLE commands; default 1).
+    // type (1-based; default: the expression's own).
     std::string spec = scenario.substr(5) + ",";
     for (size_t pos; (pos = spec.find(',')) != std::string::npos; spec.erase(0, pos + 1)) {
       const std::string item = spec.substr(0, pos);
@@ -216,6 +237,7 @@ int main(int argc, char** argv) {
       const int e = expr_from_name(item.substr(0, eq));
       const int mouth = eq == std::string::npos ? 1 : std::atoi(item.c_str() + eq + 1);
       sim.expr(DEFAULT, 0, mouth, static_cast<Expression>(e));
+      if (eq != std::string::npos) sim.eyes.set_mouth_type(mouth);
       sim.run_ms(1500);
       sim.label(item);
     }

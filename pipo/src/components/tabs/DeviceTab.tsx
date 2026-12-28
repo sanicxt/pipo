@@ -24,19 +24,11 @@ import {
   sendCommand,
   sendWifiScan,
   setBleWindowMs,
-  setSettingsBi,
   setSettingsCt,
+  setEyeStyle,
   setSettingsDp,
   setSettingsEe,
-  setSettingsEh,
-  setSettingsEr,
-  setSettingsEs,
-  setSettingsEw,
-  setSettingsGs,
-  setSettingsMw,
   setSettingsNd,
-  setSettingsOs,
-  setSettingsSs,
   setSettingsTr,
   setWifiMode,
 } from '../../lib/device';
@@ -50,6 +42,7 @@ import {
   updateNotificationPref,
 } from '../../lib/notifications';
 import { useStore } from '../../lib/store';
+import { haptic } from '../../lib/native';
 import { showToast } from '../../lib/toast';
 import {
   appUpdateAvailable,
@@ -84,13 +77,12 @@ import { Icon } from '../ui/Icon';
 
 type SheetId = 'ota' | 'eyes' | 'display' | 'notif' | 'power' | 'wifi' | null;
 
-const EYE_PRESETS = [
-  { name: 'Cute', ew: 30, eh: 35, es: 12, er: 15, mw: 18, bi: 4, gs: 5, os: 12, ss: 8 },
-  { name: 'Sleepy', ew: 40, eh: 25, es: 8, er: 20, mw: 15, bi: 8, gs: 3, os: 6, ss: 4 },
-  { name: 'Energetic', ew: 36, eh: 40, es: 10, er: 8, mw: 22, bi: 2, gs: 12, os: 18, ss: 14 },
-  { name: 'Robotic', ew: 32, eh: 32, es: 14, er: 2, mw: 20, bi: 5, gs: 8, os: 15, ss: 10 },
+// In the firmware's order (EYE_STYLES in face-looks.ts).
+const EYES = [
+  { label: 'Bubble', hint: 'Big, round and springy' },
+  { label: 'Robo', hint: 'Wide screens that snap and scan' },
+  { label: 'Bean', hint: 'Tiny, shy and made of jelly' },
 ];
-type EyePreset = (typeof EYE_PRESETS)[number];
 
 const TRANSITIONS = ['Auto', 'Morph', 'Slide', 'Turn', 'Wipe'];
 
@@ -218,46 +210,26 @@ export function DeviceTab({
   };
 
   // ---- Eyes ----
-  const matches = (p: EyePreset) =>
-    s.settings.ew === p.ew && s.settings.eh === p.eh && s.settings.es === p.es && s.settings.er === p.er && s.settings.mw === p.mw;
-
-  const applyPreset = async (p: EyePreset) => {
-    if (!bleState.connected) return;
-    setSettingsEw(p.ew);
-    setSettingsEh(p.eh);
-    setSettingsEs(p.es);
-    setSettingsEr(p.er);
-    setSettingsMw(p.mw);
-    setSettingsBi(p.bi);
-    setSettingsGs(p.gs);
-    setSettingsOs(p.os);
-    setSettingsSs(p.ss);
-    await sendCommand(`set:ew=${p.ew},eh=${p.eh},es=${p.es},er=${p.er},mw=${p.mw},bi=${p.bi},gs=${p.gs},os=${p.os},ss=${p.ss}`);
-    showToast(`${p.name} eyes applied`);
+  const pickEyes = async (i: number) => {
+    if (!on) return;
+    haptic('pop');
+    await setEyeStyle(i);
+    // A cheerful face shows off the new shape and its moves.
+    await sendCommand('happy');
   };
-
-  const resetEyes = async () => {
-    if (!bleState.connected) return;
-    setSettingsEw(36);
-    setSettingsEh(36);
-    setSettingsEs(10);
-    setSettingsEr(12);
-    setSettingsMw(20);
-    setSettingsBi(3);
-    setSettingsGs(6);
-    setSettingsOs(12);
-    setSettingsSs(10);
+  const resetFace = async () => {
     setSettingsTr(0);
     setSettingsDp(60);
     setSettingsEe(1);
+    await setEyeStyle(0);
+    await sendCommand('set:tr=0,dp=60,ee=1');
     await sendCommand('reset');
-    await sendCommand('set:ew=36,eh=36,es=10,er=12,mw=20,bi=3,gs=6,os=12,ss=10,tr=0,dp=60,ee=1');
-    showToast('Eye shape reset', 'info');
+    showToast('Eyes reset', 'info');
   };
 
   const slider = (
     label: string,
-    key: 'ew' | 'eh' | 'es' | 'er' | 'mw' | 'bi' | 'gs' | 'os' | 'ss' | 'dp',
+    key: 'dp',
     min: number,
     max: number,
     set: (v: number) => void,
@@ -399,8 +371,8 @@ export function DeviceTab({
           <SettingsRow
             icon={ScanEye}
             tone="sky"
-            title="Eye shape"
-            subtitle={`Size, radius and blink · ${s.settings.ew} × ${s.settings.eh}`}
+            title="Eyes"
+            subtitle={`${EYES[s.settings.ep]?.label ?? 'Bubble'} · shape, moves and 3D`}
             chevron
             onTap={() => setSheet('eyes')}
           />
@@ -563,30 +535,28 @@ export function DeviceTab({
       {/* ---------- Sheets ---------- */}
       <OtaSheet open={sheet === 'ota'} onClose={close} />
 
-      <Sheet open={sheet === 'eyes'} onClose={close} title="Eye shape" description="Changes show live on Pipo's face.">
+      <Sheet open={sheet === 'eyes'} onClose={close} title="Eyes" description="Each style has its own shape and its own way of moving.">
         <OfflineNotice show={!on} />
-        <view className="row" style={{ flexWrap: 'wrap', marginBottom: '4px' }}>
-          {EYE_PRESETS.map((p) => (
-            <Chip key={p.name} label={p.name} active={matches(p)} onTap={() => void applyPreset(p)} />
+        <view className="col">
+          {EYES.map((e, i) => (
+            <view
+              key={e.label}
+              className={`mouth-tile pressable ${s.settings.ep === i ? 'active' : ''}`}
+              style={{ width: '100%', flexDirection: 'row', alignItems: 'center', padding: '12px', marginBottom: '10px' }}
+              bindtap={() => void pickEyes(i)}
+            >
+              <PipoBot expression="neutral" eyes={i} variant="screen" size={104} />
+              <view className="col" style={{ marginLeft: '14px', flex: 1 }}>
+                <text className="t-body bold" style={{ color: s.settings.ep === i ? pal.plumInk : pal.ink }}>
+                  {e.label}
+                </text>
+                <text className="t-small" style={{ color: s.settings.ep === i ? pal.plumInk : pal.muted, marginTop: '2px' }}>
+                  {e.hint}
+                </text>
+              </view>
+            </view>
           ))}
         </view>
-        <Section title="Shape">
-          <Card>
-            {slider('Eye width', 'ew', 10, 60, setSettingsEw, ' px')}
-            {slider('Eye height', 'eh', 10, 60, setSettingsEh, ' px')}
-            {slider('Eye spacing', 'es', 0, 40, setSettingsEs, ' px')}
-            {slider('Corner radius', 'er', 0, 30, setSettingsEr, ' px')}
-            {slider('Mouth width', 'mw', 5, 60, setSettingsMw, ' px')}
-          </Card>
-        </Section>
-        <Section title="Timing">
-          <Card>
-            {slider('Blink interval', 'bi', 1, 10, setSettingsBi, ' s')}
-            {slider('Look speed', 'gs', 1, 20, setSettingsGs)}
-            {slider('Blink speed', 'os', 4, 30, setSettingsOs)}
-            {slider('Squish speed', 'ss', 2, 20, setSettingsSs)}
-          </Card>
-        </Section>
         <Section title="3D and transitions">
           <Card>
             {slider('3D depth', 'dp', 0, 100, setSettingsDp, '%', 5)}
@@ -630,7 +600,7 @@ export function DeviceTab({
           </Card>
         </Section>
         <view style={{ marginTop: '20px' }}>
-          <PillButton label="Reset to defaults" variant="secondary" full disabled={!on} onTap={() => void resetEyes()} />
+          <PillButton label="Reset to defaults" variant="secondary" full disabled={!on} onTap={() => void resetFace()} />
         </view>
       </Sheet>
 

@@ -1,6 +1,7 @@
 // Device state and every command the app sends to Pipo. Ported from the
 // Svelte app's ble.svelte.ts; the logic is unchanged, only the plumbing
 // (transport, storage, reactivity) moved to the Lynx host bridge.
+import { mouthForExpression } from './oled-renderer';
 import { BLE_CONFIG } from './ble-config';
 import { utf8Decode, utf8Encode } from './bytes';
 import { haptic, keepScreenOn, storageGet, storageSet } from './native';
@@ -106,7 +107,6 @@ const EXPRESSION_COMMANDS = new Set([
   'uwu',
   'xd',
   'neutral',
-  'idle',
 ]);
 
 const MOUTH_COMMANDS = new Set([
@@ -120,6 +120,12 @@ const MOUTH_COMMANDS = new Set([
   'smirk',
   'zigzag',
   'bigo',
+  'grin',
+  'pout',
+  'wavy',
+  'blep',
+  'grit',
+  'tiny',
 ]);
 
 const ACTION_COMMANDS = new Set([
@@ -182,17 +188,9 @@ export const pipoStore = createReactiveStore({
   breathingIntensity: 0.08,
   breathingSpeed: 0.3,
   settings: {
-    ew: 36,
-    eh: 36,
-    es: 10,
-    er: 8,
-    mw: 20,
+    ep: 0,
     lt: 1000,
     vt: 2000,
-    bi: 3,
-    gs: 6,
-    os: 12,
-    ss: 10,
     td: 3000,
     tr: 0,
     dp: 60,
@@ -330,17 +328,8 @@ export function getBreathingEnabled() { return bleState.breathingEnabled; }
 export function getBreathingIntensity() { return bleState.breathingIntensity; }
 export function getBreathingSpeed() { return bleState.breathingSpeed; }
 
-export function getSettingsEw() { return bleState.settings.ew; }
-export function getSettingsEh() { return bleState.settings.eh; }
-export function getSettingsEs() { return bleState.settings.es; }
-export function getSettingsEr() { return bleState.settings.er; }
-export function getSettingsMw() { return bleState.settings.mw; }
 export function getSettingsLt() { return bleState.settings.lt; }
 export function getSettingsVt() { return bleState.settings.vt; }
-export function getSettingsBi() { return bleState.settings.bi; }
-export function getSettingsGs() { return bleState.settings.gs; }
-export function getSettingsOs() { return bleState.settings.os; }
-export function getSettingsSs() { return bleState.settings.ss; }
 export function getSettingsTd() { return bleState.settings.td; }
 export function getSettingsTr() { return bleState.settings.tr; }
 export function getSettingsDp() { return bleState.settings.dp; }
@@ -421,17 +410,12 @@ export function setBreathingEnabled(val: boolean) { bleState.breathingEnabled = 
 export function setBreathingIntensity(val: number) { bleState.breathingIntensity = val; }
 export function setBreathingSpeed(val: number) { bleState.breathingSpeed = val; }
 
-export function setSettingsEw(val: number) { bleState.settings.ew = val; }
-export function setSettingsEh(val: number) { bleState.settings.eh = val; }
-export function setSettingsEs(val: number) { bleState.settings.es = val; }
-export function setSettingsEr(val: number) { bleState.settings.er = val; }
-export function setSettingsMw(val: number) { bleState.settings.mw = val; }
 export function setSettingsLt(val: number) { bleState.settings.lt = val; }
 export function setSettingsVt(val: number) { bleState.settings.vt = val; }
-export function setSettingsBi(val: number) { bleState.settings.bi = val; }
-export function setSettingsGs(val: number) { bleState.settings.gs = val; }
-export function setSettingsOs(val: number) { bleState.settings.os = val; }
-export function setSettingsSs(val: number) { bleState.settings.ss = val; }
+export function setEyeStyle(style: number) {
+  bleState.settings.ep = style;
+  return sendCommand(`set:ep=${style}`);
+}
 export function setSettingsTd(val: number) { bleState.settings.td = val; }
 export function setSettingsTr(val: number) { bleState.settings.tr = val; }
 export function setSettingsDp(val: number) { bleState.settings.dp = val; }
@@ -460,7 +444,7 @@ export function setWifiMode(mode: number) {
   void sendCommand(`set:wm=${mode}`);
 }
 
-let wifiPassWaiter: ((pass: string) => void) | null = null;
+let wifiPassWaiter: ((pass: string | null) => void) | null = null;
 
 /** The password stored on Pipo, or null if it doesn't answer. */
 export async function fetchWifiPassword(): Promise<string | null> {
@@ -815,9 +799,15 @@ function applyStatusJson(data: any) {
   bleState.lastStatus = 'Sync complete';
 }
 
+/** Each expression brings its own mouth, on Pipo and in the mirror. */
+export function setCurrentExpression(face: string) {
+  bleState.currentExpression = face;
+  bleState.currentMouth = mouthForExpression(face);
+}
+
 function applyDeviceFace(raw: string) {
   const face = raw.trim().toLowerCase();
-  if (EXPRESSION_COMMANDS.has(face)) bleState.currentExpression = face;
+  if (EXPRESSION_COMMANDS.has(face)) setCurrentExpression(face);
 }
 
 function handleStatusBytes(bytes: Uint8Array) {
@@ -904,13 +894,13 @@ function handleStatusBytes(bytes: Uint8Array) {
     return;
   }
 
-  const params = ['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td', 'tr', 'dp', 'ee', 'rt', 'cf', 'cd', 'gm', 'gtd'];
+  const params = ['ep', 'lt', 'vt', 'td', 'tr', 'dp', 'ee', 'rt', 'cf', 'cd', 'gm', 'gtd'];
   if (value.includes('=') || value.includes('gs:')) {
     params.forEach((param) => {
       const match = value.match(new RegExp(`${param}=(\\d+(\\.\\d+)?)`));
       if (match) {
         const val = parseFloat(match[1]);
-        if (['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td', 'tr', 'dp', 'ee'].includes(param)) {
+        if (['ep', 'lt', 'vt', 'td', 'tr', 'dp', 'ee'].includes(param)) {
           (bleState.settings as Record<string, number>)[param] = val;
         } else if (param === 'rt') {
           bleState.gestureReactionTime = val;
@@ -1044,6 +1034,7 @@ function cleanup() {
   bleState.connecting = false;
   bleState.wokeAt = 0;
   bleState.otaAvailable = false;
+  wifiPassWaiter?.(null);
   bleState.firmwareVersion = '';
   bleState.connectedDevice = null;
   bleState.hardware = {
@@ -1082,7 +1073,7 @@ function updateLocalMirrorFromCommand(cmd: string) {
   const base = lower.split(/\s+/)[0];
 
   if (EXPRESSION_COMMANDS.has(base)) {
-    bleState.currentExpression = base;
+    setCurrentExpression(base);
     bleState.recentExpressions = [
       base,
       ...bleState.recentExpressions.filter((e) => e !== base),

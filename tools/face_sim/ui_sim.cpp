@@ -1,6 +1,6 @@
 // Renders the boot, sleep, menu, clock and notification screens on the host.
 //
-//   build/face_sim/ui_sim <boot|sleep|menu|clock|notify> out.bin
+//   build/face_sim/ui_sim <boot|sleep|menu|clock|notify|misc> out.bin
 //   python3 tools/face_sim/render.py out.bin out
 //
 // Frames are 33 ms apart, like the device main loop.
@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 using namespace pipo;
@@ -26,31 +27,38 @@ void boot(SimDisplayBackend& d) {
         for (uint32_t end = t + ms; t < end; t += kFrameMs) s.frame(d, t);
     };
     // Same order and timings as Application::start().
-    s.set(3, "mmh...", ui::BootMood::kSleepy);
+    s.set(3, "five more minutes...", ui::BootMood::kSleepy);
+    run(1100);
+    s.set(6, "*yaaawn*", ui::BootMood::kYawn);
     run(800);
-    s.set(6, "", ui::BootMood::kYawn);
-    run(800);
-    s.set(8, "oh! hi hi", ui::BootMood::kAwake);
-    run(450);
+    s.set(8, "oh! I'm up!", ui::BootMood::kAwake);
+    run(700);
     for (int pct = 0; pct <= 100; pct += 4) {
-        s.set(10 + pct * 45 / 100, "hold me still~", ui::BootMood::kFocus);
+        s.set(10 + pct * 45 / 100, "keep me still, shh...", ui::BootMood::kFocus);
         run(66);
     }
     s.set(58, "boop my head!", ui::BootMood::kLookDown);
-    run(1000);
-    s.set(62, "eep! found you", ui::BootMood::kHappy);
-    run(500);
-    s.set(85, "what time is it?", ui::BootMood::kAwake);
+    run(1200);
+    s.set(62, "hehe, that tickles!", ui::BootMood::kHappy);
+    run(900);
+    s.set(75, "do re mi~", ui::BootMood::kHappy);
     run(600);
-    s.set(92, "no wifi, oh well", ui::BootMood::kWorried);
-    run(700);
-    s.set(100, "hiii!", ui::BootMood::kHappy);
-    run(1100);
+    s.set(85, "asking for the time", ui::BootMood::kLookDown);
+    run(2500);  // as long as the WiFi sync takes
+    s.set(92, "right on time!", ui::BootMood::kHappy);
+    run(900);
+    s.set(100, "good morning!", ui::BootMood::kHappy);
+    run(1500);
+    // What it says when something is missing.
+    s.set(55, "no motion sensor", ui::BootMood::kWorried);
+    run(900);
+    s.set(92, "no wifi, that's ok", ui::BootMood::kWorried);
+    run(900);
 }
 
 void sleep(SimDisplayBackend& d) {
     ui::SleepScreen s;
-    s.begin(36, 36, 10, 8, 0);  // dashboard default eye size
+    s.begin(0);
     for (uint32_t t = 0; s.frame(d, t); t += kFrameMs) {
     }
 }
@@ -90,7 +98,7 @@ void clock(SimDisplayBackend& d) {
             v.hour = c.h;
             v.minute = c.m;
             v.use_24h = c.h24;
-            v.colon_on = (t / 1000) % 2 == 0;
+            v.second = static_cast<int>((t / 33 * 3 / 5) % 60);  // sped up
             v.weekday = 1;
             v.month = 11;
             v.mday = 14;
@@ -136,22 +144,42 @@ void notify(SimDisplayBackend& d) {
     run(4000);
 }
 
+// Eating an update, then done, then a failed one; a
+// practice round and the low-power note.
+void misc(SimDisplayBackend& d) {
+    uint32_t t = 0;
+    for (; t < 3000; t += kFrameMs) {
+        char kb[24];
+        std::snprintf(kb, sizeof(kb), "%u/1160 KB", static_cast<unsigned>(t * 1160 / 3000));
+        ui::draw_update(d, {ui::UpdateView::kEating, static_cast<int>(t / 30), kb}, t);
+    }
+    for (; t < 4500; t += kFrameMs) ui::draw_update(d, {ui::UpdateView::kDone, 100, "waking up again"}, t);
+    for (; t < 6000; t += kFrameMs) ui::draw_update(d, {ui::UpdateView::kFailed, 0, "Missing data!"}, t);
+    for (; t < 8500; t += kFrameMs) {
+        const float k = (t - 6000) / 2500.0f;
+        ui::draw_practice(d, "pat", k > 0.25f, k, k > 0.75f, t);
+    }
+    for (; t < 9500; t += kFrameMs) ui::draw_low_power(d);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <boot|sleep|menu|clock|notify> <out.bin>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <boot|sleep|menu|clock|notify|misc> <out.bin> [eye style 0-2]\n", argv[0]);
         return 1;
     }
     FILE* out = std::fopen(argv[2], "wb");
     if (!out) return 1;
     SimDisplayBackend d(out);
     const std::string which = argv[1];
+    if (argc > 3) ui::set_eye_style(std::atoi(argv[3]));
     if (which == "boot") boot(d);
     else if (which == "menu") menu(d);
     else if (which == "sleep") sleep(d);
     else if (which == "clock") clock(d);
     else if (which == "notify") notify(d);
+    else if (which == "misc") misc(d);
     else {
         std::fprintf(stderr, "unknown screen\n");
         return 1;

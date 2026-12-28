@@ -217,8 +217,8 @@ export function ClockTab() {
         <Card>
           <text className="t-body bold ink">Screen off</text>
           <text className="t-small muted" style={{ marginBottom: '12px' }}>
-            Turns the screen and motion sensor off after this long untouched. Bluetooth stays on, so
-            notifications still light it up. Tap Pipo's head to wake it.
+            Turns the screen off after this long untouched. Bluetooth stays on, so notifications
+            still light it up. Tap Pipo's head or pick it up to wake it.
           </text>
           <Segmented
             options={screenOffPresets}

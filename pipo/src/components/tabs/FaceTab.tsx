@@ -5,6 +5,7 @@ import {
   bleState,
   pipoStore,
   sendCommand,
+  setCurrentExpression,
   setBreathingEnabled,
   setBreathingIntensity,
   setBreathingSpeed,
@@ -48,7 +49,6 @@ export const EXPRESSIONS: Array<{ id: string; cat: Exclude<Cat, 'all'> }> = [
   { id: 'uwu', cat: 'warm' },
   { id: 'awe', cat: 'warm' },
   { id: 'neutral', cat: 'calm' },
-  { id: 'idle', cat: 'calm' },
   { id: 'serene', cat: 'calm' },
   { id: 'sleepy', cat: 'calm' },
   { id: 'focused', cat: 'calm' },
@@ -92,6 +92,11 @@ const MOUTHS = [
   { id: 'smirk', label: 'Smirk' },
   { id: 'zigzag', label: 'Zigzag' },
   { id: 'bigo', label: 'Big O' },
+  { id: 'grin', label: 'Grin' },
+  { id: 'pout', label: 'Pout' },
+  { id: 'wavy', label: 'Wavy' },
+  { id: 'blep', label: 'Blep' },
+  { id: 'grit', label: 'Grit' },
 ];
 
 const MOUTH_ANIMS = [
@@ -146,7 +151,7 @@ function mouthIcon(id: string, color: string): string {
 export async function showExpression(expr: string) {
   haptic('pop');
   if (bleState.connected) await sendCommand(expr);
-  else bleState.currentExpression = expr;
+  else setCurrentExpression(expr);
 }
 
 export function ExpressionPicker({ open, onClose }: { open: boolean; onClose: () => void }) {

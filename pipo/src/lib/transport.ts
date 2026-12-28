@@ -201,17 +201,9 @@ export class MockBleTransport implements BleTransport {
   private otaPacketsSeen = 0;
   private mockState = {
     name: 'Pipo-Desk',
-    ew: 36,
-    eh: 36,
-    es: 10,
-    er: 8,
-    mw: 20,
+    ep: 0,
     lt: 1000,
     vt: 2000,
-    bi: 3,
-    gs: 6,
-    os: 12,
-    ss: 10,
     td: 3000,
     tr: 0,
     dp: 60,
@@ -378,17 +370,9 @@ export class MockBleTransport implements BleTransport {
         fw: '0.1.2',
         face: 'neutral',
         settings: {
-          ew: this.mockState.ew,
-          eh: this.mockState.eh,
-          es: this.mockState.es,
-          er: this.mockState.er,
-          mw: this.mockState.mw,
+          ep: this.mockState.ep,
           lt: this.mockState.lt,
           vt: this.mockState.vt,
-          bi: this.mockState.bi,
-          gs: this.mockState.gs,
-          os: this.mockState.os,
-          ss: this.mockState.ss,
           td: this.mockState.td,
           tr: this.mockState.tr,
           dp: this.mockState.dp,
@@ -559,45 +543,16 @@ export class MockBleTransport implements BleTransport {
       return;
     }
 
-    if (cmd.startsWith('set:nd=')) {
-      const val = parseInt(cmd.slice(7), 10);
-      if (!Number.isNaN(val)) this.mockState.nd = val;
-      return;
-    }
-
-    if (cmd.startsWith('set:tr=')) {
-      const val = parseInt(cmd.slice(7), 10);
-      if (!Number.isNaN(val)) this.mockState.tr = val;
-      return;
-    }
-
-    if (cmd.startsWith('set:dp=')) {
-      const val = parseInt(cmd.slice(7), 10);
-      if (!Number.isNaN(val)) this.mockState.dp = val;
-      return;
-    }
-
-    if (cmd.startsWith('set:ee=')) {
-      const val = parseInt(cmd.slice(7), 10);
-      if (!Number.isNaN(val)) this.mockState.ee = val;
-      return;
-    }
-
-    if (cmd.startsWith('set:td=')) {
-      const val = parseInt(cmd.slice(7), 10);
-      if (!Number.isNaN(val)) this.mockState.td = val;
-      return;
-    }
-
-    if (cmd.startsWith('set:st=')) {
-      const val = parseInt(cmd.slice(7), 10);
-      if (!Number.isNaN(val)) this.mockState.st = Math.max(0, Math.min(120, val));
-      return;
-    }
-
-    if (cmd.startsWith('set:so=')) {
-      const val = parseInt(cmd.slice(7), 10);
-      if (!Number.isNaN(val)) this.mockState.so = Math.max(0, Math.min(60, val));
+    if (cmd.startsWith('set:') && !cmd.startsWith('set:wm=')) {
+      const limits: Record<string, number> = {
+        ep: 2, nd: 60000, tr: 4, dp: 100, ee: 2, td: 15000, st: 120, so: 60,
+      };
+      const state = this.mockState as unknown as Record<string, number>;
+      for (const pair of cmd.slice(4).split(',')) {
+        const [key, raw] = pair.split('=');
+        const val = parseInt(raw, 10);
+        if (key in limits && !Number.isNaN(val)) state[key] = Math.max(0, Math.min(limits[key], val));
+      }
       return;
     }
 

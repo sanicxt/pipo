@@ -1,4 +1,5 @@
 #include "pipo/command_router.hpp"
+#include "pipo/ui_screens.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -155,10 +156,7 @@ void CommandRouter::reset_effects() {
     clock_.set_enabled(false);
     eyes_.reset_emotions();
     eyes_.set_curiosity(false);
-    eyes_.set_hflicker(false, 0);
-    eyes_.set_vflicker(false, 0);
     eyes_.set_sweat(false);
-    eyes_.set_idle_mode(false);
     eyes_.set_eyebrows(false);
     eyes_.set_knocked(false);
     eyes_.set_position(0);
@@ -177,7 +175,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
     const int bars = battery_ != nullptr ? battery_->bars() : -1;
     std::snprintf(
         buf, out.size(),
-        "{\"type\":\"sync\",\"fw\":\"%s\",\"face\":\"%s\",\"settings\":{\"ew\":%d,\"eh\":%d,\"es\":%d,\"er\":%d,\"mw\":%d,\"bi\":%d,\"gs\":%d,\"os\":%d,\"ss\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"so\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
+        "{\"type\":\"sync\",\"fw\":\"%s\",\"face\":\"%s\",\"settings\":{\"ep\":%d,\"ct\":%u,\"td\":%u,\"nd\":%u,\"wm\":%d,\"st\":%u,\"so\":%u,\"tr\":%d,\"dp\":%d,\"ee\":%d},"
         "\"display\":{\"type\":\"%s\",\"addr\":\"0x%02X\"},"
         "\"state\":{\"shuf\":%d,\"mpu\":%d,\"clk\":%d},"
         "\"clock\":{\"on\":%d,\"tz\":%d,\"sec\":%u,\"fmt\":%d},"
@@ -188,8 +186,7 @@ std::string CommandRouter::sync_json(uint32_t now_ms) const {
         "\"gesture\":%s,\"hardware\":{\"display\":%d,\"gyro\":%d,\"buzzer\":%d,\"touch\":%d,\"power\":%d,\"battery\":%d,\"reset\":\"%s\",\"props\":%s},"
         "\"wifi\":{\"ssid\":\"%s\",\"status\":\"%s\"}}",
         fw_safe.c_str(), face_.c_str(),
-        eyes_.eye_width(), eyes_.eye_height(), eyes_.space_between(), eyes_.border_radius(), eyes_.mouth_width(),
-        static_cast<int>(preferences_.getInt("bi", 3)), static_cast<int>(preferences_.getInt("gs", 6)), static_cast<int>(preferences_.getInt("os", 12)), static_cast<int>(preferences_.getInt("ss", 10)),
+        eyes_.eye_style_index(),
         static_cast<unsigned>(preferences_.getUInt("disp_con", 0x7f)),
         static_cast<unsigned>(power_.hold_ms()),
         static_cast<unsigned>(notif_duration_ms_),
@@ -262,46 +259,16 @@ std::string CommandRouter::handle_settings(const std::string& params, uint32_t n
         const auto eq = token.find('=');
         if (eq == std::string::npos) continue;
         const auto key = token.substr(0, eq);
-        int value = std::atoi(token.substr(eq + 1).c_str());
-        if (key == "ew") {
-            value = std::clamp(value, 4, 64);
-            eyes_.set_width(value, value);
-            preferences_.putInt("ew", value);
-        } else if (key == "eh") {
-            value = std::clamp(value, 4, 64);
-            eyes_.set_height(value, value);
-            preferences_.putInt("eh", value);
-        } else if (key == "es") {
-            value = std::clamp(value, 0, 60);
-            eyes_.set_space_between(value);
-            preferences_.putInt("es", value);
-        } else if (key == "er") {
-            value = std::clamp(value, 0, 32);
-            eyes_.set_border_radius(value, value);
-            preferences_.putInt("er", value);
-        } else if (key == "mw") {
-            value = std::clamp(value, 4, 60);
-            eyes_.set_mouth_size(value, 6);
-            preferences_.putInt("mw", value);
+        const int value = std::atoi(token.substr(eq + 1).c_str());
+        if (key == "ep") {
+            if (value >= 0 && value < kEyeStyles) {
+                eyes_.set_eye_style(value);
+                ui::set_eye_style(value);
+                preferences_.putUInt("eye_style", static_cast<uint32_t>(value));
+            }
         } else if (key == "td") {
             power_.set_hold_ms(static_cast<uint32_t>(std::max(0, value)));
             preferences_.putUInt("touch_ms", power_.hold_ms());
-        } else if (key == "bi") {
-            value = std::clamp(value, 1, 60);
-            eyes_.set_autoblinker(true, static_cast<float>(value), 3.0f);
-            preferences_.putInt("bi", value);
-        } else if (key == "gs") {
-            value = std::clamp(value, 1, 30);
-            eyes_.setGazeSpeed(static_cast<float>(value));
-            preferences_.putInt("gs", value);
-        } else if (key == "os") {
-            value = std::clamp(value, 1, 60);
-            eyes_.setOpennessSpeed(static_cast<float>(value));
-            preferences_.putInt("os", value);
-        } else if (key == "ss") {
-            value = std::clamp(value, 1, 60);
-            eyes_.setSquishSpeed(static_cast<float>(value));
-            preferences_.putInt("ss", value);
         } else if (key == "nd") {
             notif_duration_ms_ = static_cast<uint32_t>(std::clamp(value, 1000, 60000));
             preferences_.putUInt("notif_nd", notif_duration_ms_);
@@ -488,14 +455,12 @@ std::string CommandRouter::handle(std::string cmd, uint32_t now_ms, bool is_manu
         std::string name = lower(trim(cmd));
         name = name.substr(0, name.find_first_of(" :"));
         if (name == "dizzy") name = "knocked";
-        if (name == "normal" || name == "reset") name = "neutral";
+        if (name == "normal" || name == "idle" || name == "reset") name = "neutral";
         face_ = name;
     } else if (response == "Action: UwU") {
         face_ = "uwu";  // these two stay until the next expression
     } else if (response == "Action: XD") {
         face_ = "xd";
-    } else if (response == "Mode: Idle") {
-        face_ = "neutral";
     }
     return response;
 }
@@ -506,45 +471,43 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
     const std::string original = cmd;
     cmd = lower(cmd);
 
-    auto set_expression = [&](int mood, int gaze, int mouth_type) {
+    auto set_expression = [&](int mood, int gaze) {
         reset_effects();
         eyes_.set_mood(mood);
         eyes_.set_position(gaze);
-        eyes_.set_mouth_type(mouth_type);
         if (is_manual) shuffle_.reset();
     };
 
-    if (cmd == "happy") { set_expression(HAPPY, 0, 1); eyes_.setExpression(EXPR_HAPPY); return "Expression: Happy"; }
-    if (cmd == "sad") { set_expression(TIRED, 0, 2); eyes_.setExpression(EXPR_SAD); return "Expression: Sad"; }
-    if (cmd == "angry") { set_expression(ANGRY, 0, 5); eyes_.setExpression(EXPR_ANGRY); return "Expression: Angry"; }
-    if (cmd == "love") { set_expression(DEFAULT, 0, 3); eyes_.setExpression(EXPR_NORMAL); eyes_.anim_love(); return "Expression: Love"; }
-    if (cmd == "surprised") { set_expression(DEFAULT, 0, 4); eyes_.setExpression(EXPR_SURPRISED); eyes_.blink(); return "Expression: Surprised"; }
-    if (cmd == "confused") { set_expression(DEFAULT, 0, 4); eyes_.setExpression(EXPR_NORMAL); eyes_.anim_confused(); return "Expression: Confused"; }
-    if (cmd == "sleepy") { set_expression(TIRED, POS_SW, 5); eyes_.setExpression(EXPR_SLEEPY); return "Expression: Sleepy"; }
-    if (cmd == "curious") { set_expression(DEFAULT, 0, 4); eyes_.setExpression(EXPR_NORMAL); eyes_.set_curiosity(true); return "Expression: Curious"; }
-    if (cmd == "nervous") { set_expression(DEFAULT, 0, 9); eyes_.setExpression(EXPR_WORRIED); eyes_.set_sweat(true); eyes_.set_curiosity(true); return "Expression: Nervous"; }
+    if (cmd == "happy") { set_expression(HAPPY, 0); eyes_.setExpression(EXPR_HAPPY); return "Expression: Happy"; }
+    if (cmd == "sad") { set_expression(TIRED, 0); eyes_.setExpression(EXPR_SAD); return "Expression: Sad"; }
+    if (cmd == "angry") { set_expression(ANGRY, 0); eyes_.setExpression(EXPR_ANGRY); return "Expression: Angry"; }
+    if (cmd == "love") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_NORMAL); eyes_.anim_love(); return "Expression: Love"; }
+    if (cmd == "surprised") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SURPRISED); eyes_.blink(); return "Expression: Surprised"; }
+    if (cmd == "confused") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_NORMAL); eyes_.anim_confused(); return "Expression: Confused"; }
+    if (cmd == "sleepy") { set_expression(TIRED, 0); eyes_.setExpression(EXPR_SLEEPY); return "Expression: Sleepy"; }
+    if (cmd == "curious") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_NORMAL); eyes_.set_curiosity(true); return "Expression: Curious"; }
+    if (cmd == "nervous") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_WORRIED); eyes_.set_sweat(true); eyes_.set_curiosity(true); return "Expression: Nervous"; }
     if (cmd == "knocked" || cmd == "dizzy") { reset_effects(); eyes_.set_knocked(true); return "Expression: Knocked"; }
-    if (cmd == "neutral" || cmd == "normal" || cmd == "reset") { set_expression(DEFAULT, 0, 1); eyes_.setExpression(EXPR_NORMAL); return "Expression: Neutral"; }
-    if (cmd == "idle") { set_expression(DEFAULT, 0, 1); eyes_.setExpression(EXPR_NORMAL); eyes_.set_idle_mode(true, 1, 2); return "Mode: Idle"; }
-    if (cmd == "raised") { set_expression(DEFAULT, 0, 4); eyes_.setExpression(EXPR_NORMAL); eyes_.set_eyebrows(true); return "Expression: Raised eyebrows"; }
+    if (cmd == "neutral" || cmd == "normal" || cmd == "idle" || cmd == "reset") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_NORMAL); return "Expression: Neutral"; }
+    if (cmd == "raised") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_NORMAL); eyes_.set_eyebrows(true); return "Expression: Raised eyebrows"; }
     // New esp32-eyes expressions
-    if (cmd == "glee") { set_expression(HAPPY, 0, 7); eyes_.setExpression(EXPR_GLEE); return "Expression: Glee"; }
-    if (cmd == "worried") { set_expression(DEFAULT, 0, 9); eyes_.setExpression(EXPR_WORRIED); return "Expression: Worried"; }
-    if (cmd == "focused") { set_expression(DEFAULT, 0, 5); eyes_.setExpression(EXPR_FOCUSED); return "Expression: Focused"; }
-    if (cmd == "annoyed") { set_expression(DEFAULT, 0, 9); eyes_.setExpression(EXPR_ANNOYED); return "Expression: Annoyed"; }
-    if (cmd == "skeptic") { set_expression(DEFAULT, 0, 2); eyes_.setExpression(EXPR_SKEPTIC); return "Expression: Skeptic"; }
-    if (cmd == "frustrated") { set_expression(DEFAULT, 0, 9); eyes_.setExpression(EXPR_FRUSTRATED); return "Expression: Frustrated"; }
-    if (cmd == "unimpressed") { set_expression(DEFAULT, 0, 2); eyes_.setExpression(EXPR_UNIMPRESSED); return "Expression: Unimpressed"; }
-    if (cmd == "suspicious") { set_expression(DEFAULT, 0, 4); eyes_.setExpression(EXPR_SUSPICIOUS); return "Expression: Suspicious"; }
-    if (cmd == "squint") { set_expression(DEFAULT, 0, 4); eyes_.setExpression(EXPR_SQUINT); return "Expression: Squint"; }
-    if (cmd == "furious") { set_expression(ANGRY, 0, 9); eyes_.setExpression(EXPR_FURIOUS); return "Expression: Furious"; }
-    if (cmd == "scared") { set_expression(DEFAULT, 0, 10); eyes_.setExpression(EXPR_SCARED); return "Expression: Scared"; }
-    if (cmd == "awe") { set_expression(DEFAULT, 0, 10); eyes_.setExpression(EXPR_AWE); return "Expression: Awe"; }
-    if (cmd == "joy") { set_expression(DEFAULT, 0, 3); eyes_.setExpression(EXPR_JOY); return "Expression: Joy"; }
-    if (cmd == "serene") { set_expression(DEFAULT, 0, 1); eyes_.setExpression(EXPR_SERENE); return "Expression: Serene"; }
-    if (cmd == "squeeze") { set_expression(DEFAULT, 0, 5); eyes_.setExpression(EXPR_SQUEEZE); return "Expression: Squeeze"; }
-    if (cmd == "blank") { set_expression(DEFAULT, 0, 5); eyes_.setExpression(EXPR_BLANK); return "Expression: Blank"; }
-    if (cmd == "sparkle") { set_expression(DEFAULT, 0, 1); eyes_.setExpression(EXPR_SPARKLE); return "Expression: Sparkle"; }
+    if (cmd == "glee") { set_expression(HAPPY, 0); eyes_.setExpression(EXPR_GLEE); return "Expression: Glee"; }
+    if (cmd == "worried") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_WORRIED); return "Expression: Worried"; }
+    if (cmd == "focused") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_FOCUSED); return "Expression: Focused"; }
+    if (cmd == "annoyed") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_ANNOYED); return "Expression: Annoyed"; }
+    if (cmd == "skeptic") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SKEPTIC); return "Expression: Skeptic"; }
+    if (cmd == "frustrated") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_FRUSTRATED); return "Expression: Frustrated"; }
+    if (cmd == "unimpressed") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_UNIMPRESSED); return "Expression: Unimpressed"; }
+    if (cmd == "suspicious") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SUSPICIOUS); return "Expression: Suspicious"; }
+    if (cmd == "squint") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SQUINT); return "Expression: Squint"; }
+    if (cmd == "furious") { set_expression(ANGRY, 0); eyes_.setExpression(EXPR_FURIOUS); return "Expression: Furious"; }
+    if (cmd == "scared") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SCARED); return "Expression: Scared"; }
+    if (cmd == "awe") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_AWE); return "Expression: Awe"; }
+    if (cmd == "joy") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_JOY); return "Expression: Joy"; }
+    if (cmd == "serene") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SERENE); return "Expression: Serene"; }
+    if (cmd == "squeeze") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SQUEEZE); return "Expression: Squeeze"; }
+    if (cmd == "blank") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_BLANK); return "Expression: Blank"; }
+    if (cmd == "sparkle") { set_expression(DEFAULT, 0); eyes_.setExpression(EXPR_SPARKLE); return "Expression: Sparkle"; }
     auto set_mouth = [&](int type, const char* name) {
         eyes_.set_mouth_type(type);
         if (is_manual) shuffle_.reset();
@@ -573,6 +536,12 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
     if (cmd == "smirk") return set_mouth(8, "Smirk");
     if (cmd == "zigzag") return set_mouth(9, "Zigzag");
     if (cmd == "bigo") return set_mouth(10, "Big O");
+    if (cmd == "grin") return set_mouth(11, "Grin");
+    if (cmd == "pout") return set_mouth(12, "Pout");
+    if (cmd == "wavy") return set_mouth(13, "Wavy");
+    if (cmd == "blep") return set_mouth(14, "Blep");
+    if (cmd == "grit") return set_mouth(15, "Grit");
+    if (cmd == "tiny") return set_mouth(16, "Tiny");
     if (starts_with(cmd, "talk")) {
         uint32_t duration = 3000;
         const auto pos = cmd.find(' ');
@@ -650,6 +619,14 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         eyes_.set_transition_style(style);
         preferences_.putUInt("tr", static_cast<uint32_t>(style));
         return std::string("tr:") + kTransitionNames[style];
+    }
+    if (starts_with(cmd, "eyes:")) {
+        const std::string name = trim(cmd.substr(5));
+        if (name.empty()) return std::string("eyes:") + eye_style(eyes_.eye_style_index()).name;
+        const int style = eye_style_from_name(name.c_str());
+        if (style < 0) return "eyes: usage - bubble, robo, bean";
+        handle_settings("ep=" + itos(style), now_ms);
+        return "eyes:" + name;
     }
     if (cmd == "depth:") return "depth:" + itos(static_cast<long>(eyes_.depth_amount() * 100.0f + 0.5f));
     if (starts_with(cmd, "depth:")) {

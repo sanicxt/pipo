@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pipo/display_backend.hpp"
+#include "pipo/face_looks.hpp"
 #include "pipo/face_pose.hpp"
 #include "pipo/face_raster.hpp"
 #include "pipo/face_shapes.hpp"
@@ -34,9 +35,10 @@ enum Expression : uint8_t {
   EXPR_SERENE,   // closed relaxed arcs  u u
   EXPR_SQUEEZE,  // squeezed shut  > <
   EXPR_BLANK,    // small dot eyes
-  EXPR_SPARKLE,  // big eyes with a highlight band
+  EXPR_SPARKLE,  // big eyes with stars in them
   EXPR_COUNT
 };
+static_assert(static_cast<int>(EXPR_COUNT) == static_cast<int>(LOOK_UWU), "looks follow the expressions");
 
 // Mood types (set_mood)
 #define DEFAULT 0
@@ -83,6 +85,10 @@ struct EyeSprings {
 // a slide transition runs.
 struct FaceState {
   EyeShape left, right;
+  float browL[kBrowParams], browR[kBrowParams];
+  float cheeks;  // 0..1
+  float hearts;  // heart eyes, 0..1
+  float gape;    // px of a yawn or wail, 0 = none
   float openL, openR, squish;
   int8_t mouth;
   float mouthOpen;
@@ -106,28 +112,27 @@ class MochiEyesEngine {
   void setExpression(Expression expr);
   void set_mood(int mood);
   void set_position(int pos);
-  void set_mouth_type(int type);  // 1..10 = MouthShape + 1
+  // Each expression brings its own mouth; call this afterwards to change it.
+  void set_mouth_type(int type);  // MouthShape + 1
   void set_gaze_manual(float x, float y);
   void reset_emotions();
 
   void blink();
   void wink(bool left);
 
-  // Effects. Love, cry, uwu and xd stay until the next expression; confused
-  // and laugh play for a fixed time, then fade out.
+  // Effects. They stay until the next expression, except laugh, which plays
+  // for a fixed time and fades out.
   void anim_love();
   void anim_cry();
-  void anim_confused() { startTimed(confused_, 1.2f); }
-  void anim_laugh() { startTimed(laugh_, 1.6f); }
+  void anim_confused();
+  void anim_laugh();
   void trigger_uwu();
   void trigger_xd();
   void set_knocked(bool on);
   void set_sweat(bool on);
   void set_curiosity(bool on);
   void set_cyclops(bool on) { cyclops_ = on; }
-  void set_hflicker(bool on, int amp) { hFlicker_ = on ? amp : 0; }
-  void set_vflicker(bool on, int amp) { vFlicker_ = on ? amp : 0; }
-  void set_eyebrows(bool) {}
+  void set_eyebrows(bool on);
   void set_mouth_enabled(bool) {}
   void start_mouth_anim(int anim, uint32_t duration_ms);
 
@@ -135,14 +140,16 @@ class MochiEyesEngine {
   void triggerSleep() { trigger_sleep(); }
   bool is_sleep_done() const;
   // A transition, mouth animation or one-shot effect is running and needs
-  // full frame rate; idle breathing, blinks and drift are fine slower.
+  // full frame rate, as do the quick acts; breathing, blinks and slow sways
+  // are fine slower.
   bool animating() const {
     return trans_.active || pendingDirty_ || mouthAnim_ != 0 ||
-           confused_.intensity > 0.0f || laugh_.intensity > 0.0f;
+           laugh_.intensity > 0.0f ||
+           act_ == Act::kHop || act_ == Act::kDance || act_ == Act::kRage || act_ == Act::kHide ||
+           act_ == Act::kGiggle || act_ == Act::kServo || act_ == Act::kBoogie || act_ == Act::kBoing || act_ == Act::kWiggle || act_ == Act::kTense || act_ == Act::kHeartbeat;
   }
 
-  void set_autoblinker(bool active, float interval, float variation);
-  void set_idle_mode(bool active, float interval = 2.0f, float variation = 3.0f);
+  void set_autoblinker(bool active) { autoBlink_ = active; }
   void set_breathing(bool active, float intensity, float speed);
   void set_breathing(bool active) { set_breathing(active, breathIntensity_, breathSpeed_); }
   void set_breathing_intensity(float v);
@@ -151,22 +158,9 @@ class MochiEyesEngine {
   float get_breathing_intensity() const { return breathIntensity_; }
   float get_breathing_speed() const { return breathSpeed_; }
 
-  void setGazeSpeed(float s);
-  void setOpennessSpeed(float s);
-  void setSquishSpeed(float s);
-
-  // Layout. Left/right pairs are kept for API compatibility; the left
-  // value is used for both eyes.
-  void set_width(int left, int) { eyeW_ = left; }
-  void set_height(int left, int) { eyeH_ = left; }
-  void set_space_between(int space) { spacing_ = space; }
-  void set_border_radius(int left, int) { radius_ = left; }
-  void set_mouth_size(int w, int h) { mouthW_ = w; mouthH_ = h; }
-  int eye_width() const { return eyeW_; }
-  int eye_height() const { return eyeH_; }
-  int space_between() const { return spacing_; }
-  int border_radius() const { return radius_; }
-  int mouth_width() const { return mouthW_; }
+  // Shape and way of moving of the eyes (see EyeStyle); morphs into it.
+  void set_eye_style(int index);
+  int eye_style_index() const { return styleIndex_; }
 
   // 3D head and transitions.
   void set_transition_style(int style);
@@ -199,27 +193,41 @@ class MochiEyesEngine {
 
   DisplayBackend& display_;
 
-  // Layout (pixels).
+  // Layout (pixels). The style scales the looks inside it.
   int16_t screenW_ = 128, screenH_ = 64;
-  int16_t eyeW_ = 36, eyeH_ = 36, spacing_ = 10, radius_ = 8;
-  int16_t mouthW_ = 20, mouthH_ = 6;
+  static constexpr int16_t eyeW_ = 36, eyeH_ = 36, spacing_ = 10;
+  int styleIndex_ = 0;
+  const EyeStyle* look_style_ = &eye_style(0);
+  Spring mouthW_;
 
   // Eased state.
   Eased open_, openL_, openR_, squish_, gazeX_, gazeY_;
   Eased mouthOpen_, love_, heart_, knocked_, sweat_, curious_, uwu_, xd_, sleep_, cry_;
-  float openSpeed_ = 12.0f, squishSpeed_ = 10.0f, gazeSpeed_ = 4.0f;
+  Eased confused_, raised_, cheeks_, fxAmount_;
+  float openSpeed_ = 12.0f;
 
   // Shapes.
   EyeSprings leftShape_, rightShape_;
   EyeShape leftTarget_{}, rightTarget_{};
+  Spring brow_[2][kBrowParams];
+  // The symbol beside the head and the act being played.
+  Fx fx_ = Fx::kNone;
+  Act act_ = Act::kIdle;
+  float fxT_ = 0.0f, actT_ = 0.0f, actAmount_ = 0.0f;
+  ActPose actPose_;
+  // Neutral is never still: Pipo looks around at random and now and then
+  // plays one of a few small acts.
+  Eased glanceX_, glanceY_;
+  float glanceLeft_ = 1.5f, idleActLeft_ = 4.0f;
+  bool idling() const;
   int shownPreset_ = EXPR_NORMAL;  // expression, or an effect's eyes
   Expression expr_ = EXPR_NORMAL;
   MouthShape mouth_ = MOUTH_SMILE;
   bool cyclops_ = false;
 
   // Effects.
-  Timed confused_, laugh_;
-  float heartPulse_ = 0.0f, spiral_ = 0.0f, sobPhase_ = 0.0f;
+  Timed laugh_;
+  float heartPulse_ = 0.0f, spiral_ = 0.0f;
   // One teardrop per eye: swells at the lid, then falls down the cheek.
   struct Tear {
     float grow = 0.0f, y = 0.0f, v = 0.0f, wait = 0.0f;
@@ -227,9 +235,8 @@ class MochiEyesEngine {
   } tears_[2];
   // Unprojected eye centre x and bottom y from the last primary render.
   float eyeLocalX_[2] = {}, eyeLocalBottom_[2] = {};
-  float curiousPhase_ = 0.0f, sleepPhase_ = 0.0f;
-  float hFlicker_ = 0.0f, vFlicker_ = 0.0f;
-  float sweatX_[3], sweatY_[3], sweatSize_[3];
+  float curiousPhase_ = 0.0f;
+  float flood_ = 0.0f;  // how far the tears have filled the screen
   int mouthAnim_ = 0;  // 1 talk, 2 chew, 3 wobble
   float mouthAnimLeft_ = 0.0f;
   // Parametric mouth used by the animated modes, sprung between poses.
@@ -242,22 +249,12 @@ class MochiEyesEngine {
   bool posed_ = false;
 
   // Timers.
-  bool autoBlink_ = true, idle_ = false, breathing_ = true;
-  float blinkCooldown_ = 2.0f, blinkInterval_ = 3.0f, blinkVariation_ = 3.0f;
-  float idleCooldown_ = 0.0f, idleInterval_ = 2.0f, idleVariation_ = 3.0f;
+  bool autoBlink_ = true, breathing_ = true;
+  float blinkCooldown_ = 2.0f;
   float breathPhase_ = 0.0f, breathSpeed_ = 0.3f, breathIntensity_ = 0.08f;
 
   uint32_t lastFrameMs_ = 0;
   float time_ = 0.0f;  // seconds since begin(), drives idle drift
-
-  // Screen-space boxes of the drawn face, used to anchor the 2D overlays.
-  struct Box {
-    int16_t x, y, w, h;
-    int16_t cx() const { return x + w / 2; }
-    int16_t cy() const { return y + h / 2; }
-  };
-  Box eyeBox_[2]{}, mouthBox_{};
-  uint8_t boxRadius_ = 2;
 
   // 3D rendering.
   Canvas canvas_;
@@ -312,7 +309,6 @@ class MochiEyesEngine {
   uint32_t perfSumUs_ = 0, perfMaxUs_ = 0, perfFrames_ = 0, perfLastLogMs_ = 0;
   uint32_t perfLastAvgUs_ = 0, perfLastMaxUs_ = 0;
 
-  void startTimed(Timed& t, float seconds);
   void clearOverlays(bool all);
   void setGaze(float x, float y);
   void setMouthShape(MouthShape shape);
@@ -322,6 +318,8 @@ class MochiEyesEngine {
   void updateParams(float dt);
   void updateTimers(float dt);
   void updateBlink(float dt);
+  void updateAct(float dt);
+  void updateGlance(float dt);
   void processPending();
   void startTransition(bool mouthChange);
   void swapNow(bool snapShapes, bool popMouth);
@@ -335,20 +333,13 @@ class MochiEyesEngine {
   float mouthAnchorY(const FaceState& face) const;
   float eyeCenterY() const;
 
-  void drawHeart(int16_t cx, int16_t cy, float scale);
-  void drawLoveOverlay();
+  static void drawPiece(void* self, Path& path, Fill fill);
   void drawTears();
+  void drawFlood();
   void updateMouthPose(float dt);
   void updateTears(float dt);
   float spiralRadius() const;
   void drawDizzyStars(const FaceState& face, bool front);
-  void drawBlush(float amount);
-  void drawSweat();
-  void drawSleepOverlay();
-  void eraseEyes(int16_t pad);
-  void fillRoundRect(int x, int y, int w, int h, int r, uint8_t color);
-  void fillCircle(int x, int y, int r, uint8_t color);
-  void drawLine(int x0, int y0, int x1, int y1);
 };
 
 }  // namespace pipo

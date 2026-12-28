@@ -15,14 +15,15 @@ namespace pipo {
 //         The thickness is kept along the curve, like bending a strip.
 //   fold  > 0 pushes the middle of the eye inward, turning a thin upright
 //         bar into a chevron (">" for the left eye; the right is mirrored).
-//   shine is the thickness of a clear highlight band near the top.
+//   star > 0 cuts a star out of the middle. Eyes are otherwise solid: on a
+//         lit eye a dark glint reads as a hole, not as a shine.
 enum EyeParam : uint8_t {
   kOx, kOy,      // centre offset
   kH, kW,        // size
   kSt, kSb,      // top / bottom edge slope (fraction of height)
   kRt, kRb,      // top / bottom corner radius
   kBend, kFold,  // deformations (px)
-  kShine,        // highlight band thickness (px)
+  kStar,
   kEyeParams
 };
 
@@ -42,13 +43,19 @@ enum MouthShape : int8_t {
   MOUTH_SMIRK,
   MOUTH_ZIGZAG,
   MOUTH_O,  // large open circle
+  MOUTH_GRIN,  // wide open smile with a tongue
+  MOUTH_POUT,
+  MOUTH_WAVY,
+  MOUTH_BLEP,  // smile with the tongue out
+  MOUTH_GRIT,  // clenched teeth
+  MOUTH_TINY,
   MOUTH_COUNT
 };
 
 // Eye outline centred on (cx, cy) plus the shape's own offset.
 void build_eye(Path& path, const EyeShape& s, float cx, float cy);
-// Highlight band for kShine > 0; leaves the path empty otherwise.
-void build_eye_shine(Path& path, const EyeShape& s, float cx, float cy);
+// The star for kStar > 0; leaves the path empty otherwise.
+void build_eye_star(Path& path, const EyeShape& s, float cx, float cy);
 // Mouth of the given width with its top centre at (ax, ay).
 void build_mouth(Path& path, int shape, float width, float open, float ax, float ay);
 
@@ -65,8 +72,7 @@ struct MouthPose {
   float phase = 0.0f;   // ripple phase
   float dx = 0.0f;      // px sideways shift
 };
-// Mouth with its top near (ax, ay), like build_mouth. Opens into an
-// outline with a hole once `open` is large enough.
+// Mouth with its top near (ax, ay), like build_mouth.
 void build_mouth_pose(Path& path, const MouthPose& m, float ax, float ay);
 
 // Teardrop with its round bottom centred on (cx, cy), radius r and the

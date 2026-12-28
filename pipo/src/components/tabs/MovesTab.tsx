@@ -310,7 +310,7 @@ export function MovesTab() {
             icon={Hand}
             tone="blossom"
             title="React to gestures"
-            subtitle="Taps, shakes, flips and more"
+            subtitle={s.gestureMatching ? "Taps, shakes, flips and more" : "Off · the motion sensor sleeps to save power"}
             right={
               <Toggle
                 on={s.gestureMatching}

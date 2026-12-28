@@ -14,76 +14,11 @@ namespace pipo {
 
 namespace {
 
-// Short wind-up played before the new expression lands.
-enum AnticKind : uint8_t {
-  ANTIC_NONE = 0,
-  ANTIC_SQUASH,    // duck down before popping up
-  ANTIC_STRETCH,   // rise up before sinking
-  ANTIC_LOOKAWAY,  // glance the other way first
-  ANTIC_SQUINT,    // narrow the eyes before opening into a smile
-};
-
-// Per-expression data. Eye shapes follow EyeParam order in the 40x40
-// design space, with slopes stored x100: {ox, oy, h, w, slope_top,
-// slope_bottom, radius_top, radius_bottom, bend, fold, shine}; missing
-// trailing values are 0. The right eye is mirrored when drawn.
-struct ExprInfo {
-  int8_t right[kEyeParams];
-  int8_t left[kEyeParams];
-  uint8_t antic;
-  int8_t valence;  // -1 / 0 / +1; crossing signs uses a head turn in AUTO
-  int8_t lean;     // head moves toward (+) or away from (-) the viewer
-};
-
-// Eyes used by effects (not public expressions).
-constexpr int kUwuPreset = EXPR_COUNT;
-constexpr int kXdPreset = EXPR_COUNT + 1;
-constexpr int kDizzyPreset = EXPR_COUNT + 2;  // small hub inside the spiral
-constexpr int kCryPreset = EXPR_COUNT + 3;    // sad eyes, glossy with tears
-
-const ExprInfo kExpr[EXPR_COUNT + 4] = {
-    /* NORMAL      */ {{0, 0, 40, 40, 0, 0, 8, 8}, {0, 0, 40, 40, 0, 0, 8, 8}, ANTIC_NONE, 0, 0},
-    /* ANGRY       */ {{-3, 0, 24, 40, 30, 0, 4, 10}, {-3, 0, 24, 40, 30, 0, 4, 10}, ANTIC_SQUASH, -1, 3},
-    /* GLEE        */ {{0, -2, 16, 40, 0, 0, 8, 4, 3}, {0, -2, 16, 40, 0, 0, 8, 4, 3}, ANTIC_SQUINT, 1, 4},
-    /* HAPPY       */ {{0, -1, 26, 40, 0, 0, 8, 6, 3}, {0, -1, 26, 40, 0, 0, 8, 6, 3}, ANTIC_SQUINT, 1, 2},
-    /* SAD         */ {{0, 0, 22, 40, -40, 0, 2, 10}, {0, 0, 22, 40, -40, 0, 2, 10}, ANTIC_STRETCH, -1, -4},
-    /* WORRIED     */ {{-1, 0, 30, 40, -20, 0, 8, 8}, {-1, 0, 24, 40, -10, 0, 8, 8}, ANTIC_STRETCH, -1, -3},
-    /* FOCUSED     */ {{0, 1, 16, 40, 20, 0, 4, 4}, {0, 1, 16, 40, 20, 0, 4, 4}, ANTIC_SQUINT, 0, 2},
-    /* ANNOYED     */ {{0, -1, 10, 40, 0, 0, 2, 4}, {0, 0, 16, 40, 0, 0, 4, 6}, ANTIC_LOOKAWAY, -1, -2},
-    /* SURPRISED   */ {{-2, 0, 45, 45, 0, 0, 16, 16}, {-2, 0, 45, 45, 0, 0, 16, 16}, ANTIC_SQUASH, 0, 5},
-    /* SKEPTIC     */ {{0, -4, 22, 40, 30, 0, 2, 8}, {0, 0, 30, 40, 0, 0, 8, 8}, ANTIC_LOOKAWAY, 0, 0},
-    /* FRUSTRATED  */ {{3, -4, 14, 40, 0, 0, 2, 6}, {3, -4, 14, 40, 0, 0, 2, 6}, ANTIC_SQUASH, -1, 0},
-    /* UNIMPRESSED */ {{3, -2, 24, 40, 0, 0, 2, 8}, {3, 0, 18, 40, 0, 0, 2, 6}, ANTIC_LOOKAWAY, 0, -2},
-    /* SLEEPY      */ {{0, -2, 10, 35, -10, -10, 4, 4}, {0, -2, 10, 35, -10, -10, 4, 4}, ANTIC_STRETCH, 0, -5},
-    /* SUSPICIOUS  */ {{0, -2, 16, 40, 20, 0, 4, 4}, {0, 0, 22, 40, 0, 0, 6, 4}, ANTIC_LOOKAWAY, 0, 2},
-    /* SQUINT      */ {{4, 0, 16, 26, 0, 0, 4, 4}, {-4, -2, 24, 35, 0, 0, 6, 6}, ANTIC_SQUINT, 0, 0},
-    /* FURIOUS     */ {{-2, 0, 26, 40, 40, 0, 2, 8}, {-2, 0, 26, 40, 40, 0, 2, 8}, ANTIC_SQUASH, -1, 6},
-    /* SCARED      */ {{-3, 0, 36, 40, -20, 0, 10, 8}, {-3, 0, 36, 40, -20, 0, 10, 8}, ANTIC_SQUASH, -1, -8},
-    /* AWE         */ {{2, -3, 40, 48, -10, 10, 12, 12}, {2, -3, 40, 48, -10, 10, 12, 12}, ANTIC_SQUASH, 1, 6},
-    /* JOY         */ {{0, -3, 9, 38, 0, 0, 5, 5, 11}, {0, -3, 9, 38, 0, 0, 5, 5, 11}, ANTIC_SQUINT, 1, 4},
-    /* SERENE      */ {{0, 3, 7, 36, 0, 0, 4, 4, -8}, {0, 3, 7, 36, 0, 0, 4, 4, -8}, ANTIC_NONE, 0, -2},
-    /* SQUEEZE     */ {{-6, 0, 30, 8, 0, 0, 4, 4, 0, 13}, {-6, 0, 30, 8, 0, 0, 4, 4, 0, 13}, ANTIC_SQUASH, 0, 3},
-    /* BLANK       */ {{0, 0, 12, 12, 0, 0, 6, 6}, {0, 0, 12, 12, 0, 0, 6, 6}, ANTIC_STRETCH, 0, -3},
-    /* SPARKLE     */ {{0, -2, 44, 40, 0, 0, 16, 12, 0, 0, 4}, {0, -2, 44, 40, 0, 0, 16, 12, 0, 0, 4}, ANTIC_SQUASH, 1, 5},
-    /* (uwu eyes)  */ {{0, -6, 11, 32, 0, 0, 5, 5, -12}, {0, -6, 11, 32, 0, 0, 5, 5, -12}, ANTIC_NONE, 1, 2},
-    /* (xd eyes)   */ {{-5, 0, 32, 12, 0, 0, 6, 6, 0, 16}, {-5, 0, 32, 12, 0, 0, 6, 6, 0, 16}, ANTIC_SQUASH, 1, 4},
-    /* (dizzy hub) */ {{0, 0, 7, 7, 0, 0, 4, 4}, {0, 0, 7, 7, 0, 0, 4, 4}, ANTIC_NONE, 0, 0},
-    /* (cry eyes)  */ {{0, 1, 24, 40, -40, 0, 2, 10, 0, 0, 4}, {0, 1, 24, 40, -40, 0, 2, 10, 0, 0, 4}, ANTIC_STRETCH, -1, -4},
-};
-
-EyeShape toShape(const int8_t* v) {
-  EyeShape s;
-  for (int i = 0; i < kEyeParams; ++i) s.p[i] = v[i];
-  s.p[kSt] = v[kSt] / 100.0f;
-  s.p[kSb] = v[kSb] / 100.0f;
-  return s;
-}
-
 TransitionStyle autoStyle(Expression from, Expression to) {
   if (to == EXPR_SLEEPY || from == EXPR_SLEEPY) return TransitionStyle::kWipe;
-  if (kExpr[from].valence * kExpr[to].valence < 0) return TransitionStyle::kTurn;
+  if (face_look(from).valence * face_look(to).valence < 0) return TransitionStyle::kTurn;
   // Side-eye expressions (the ones with a look-away wind-up) slide in.
-  return kExpr[to].antic == ANTIC_LOOKAWAY ? TransitionStyle::kSlide : TransitionStyle::kMorph;
+  return face_look(to).antic == ANTIC_LOOKAWAY ? TransitionStyle::kSlide : TransitionStyle::kMorph;
 }
 
 constexpr float kAnticDur = 0.11f;
@@ -103,19 +38,6 @@ float easeOutBack(float t) {
   const float u = t - 1.0f;
   return 1.0f + c3 * u * u * u + c1 * u * u;
 }
-
-// Unit heart outline, 32 points of the classic parametric heart
-// x = 16 sin^3 t, y = -(13 cos t - 5 cos 2t - 2 cos 3t - cos 4t).
-const Vec2 kHeart[32] = {
-    {0.0f, -5.0f}, {0.118802927f, -5.76076508f}, {0.896683216f, -7.70953226f}, {2.74370193f, -9.99297523f},
-    {5.65685368f, -11.6066017f}, {9.19727516f, -11.8045073f}, {12.6172876f, -10.3581781f}, {15.0953026f, -7.55960417f},
-    {16.0f, -3.99999952f}, {15.0953007f, -0.264976442f}, {12.6172876f, 3.28711176f}, {9.19727135f, 6.56346273f},
-    {5.65685368f, 9.60660172f}, {2.74370098f, 12.4055977f}, {0.896682024f, 14.7806034f}, {0.118802913f, 16.4137745f},
-    {0.0f, 17.0f}, {-0.11880324f, 16.4137745f}, {-0.896682978f, 14.7805996f}, {-2.74370265f, 12.4055958f},
-    {-5.65685701f, 9.60659981f}, {-9.19727993f, 6.5634551f}, {-12.6172943f, 3.28710461f}, {-15.0953007f, -0.264976025f},
-    {-16.0f, -4.0f}, {-15.0953007f, -7.5596056f}, {-12.6172848f, -10.35818f}, {-9.19727039f, -11.8045082f},
-    {-5.65684843f, -11.6065998f}, {-2.74370265f, -9.99297714f}, {-0.896682978f, -7.70953226f}, {-0.118802771f, -5.76076412f},
-};
 
 }  // namespace
 
@@ -144,11 +66,7 @@ MochiEyesEngine::MochiEyesEngine(DisplayBackend& display) : display_(display) {
   faceSY_.snap(1.0f);
   dirOpen_.snap(1.0f);
   mouthPop_.snap(1.0f);
-  for (int i = 0; i < 3; i++) {
-    sweatX_[i] = std::rand() % screenW_;
-    sweatY_[i] = std::rand() % 20;
-    sweatSize_[i] = 2;
-  }
+  mouthW_.snap(20.0f);
 }
 
 void MochiEyesEngine::begin() {
@@ -185,10 +103,23 @@ void MochiEyesEngine::update(uint32_t now_ms) {
   if (dout_.drawOld) renderFace(oldFace_, dout_.slideOld, false);
   renderFace(currentFace(), dout_.slideNew, true);
 
-  drawSweat();
-  drawLoveOverlay();
-  drawTears();
-  drawSleepOverlay();
+  if (canvas_.valid()) {
+    drawTears();
+    // The symbols follow the head loosely, so they stay on the screen
+    // whatever the act does.
+    HeadPose loose = pose_;
+    loose.roll *= 0.35f;
+    loose.yaw *= 0.35f;
+    loose.tx *= 0.35f;
+    loose.ty = std::min(4.0f, loose.ty * 0.35f);
+    loose.z = 0.0f;
+    loose.sx = loose.sy = 1.0f;
+    proj_.setup(loose, screenW_ * 0.5f, screenH_ * 0.5f);
+    // A yawn pops the sleep bubble.
+    const float wide = fx_ == Fx::kSnooze ? clampf(1.0f - actPose_.mouth * actAmount_ * 0.3f, 0.0f, 1.0f) : 1.0f;
+    draw_fx(fx_, fxT_, fxAmount_.cur * wide, path_, drawPiece, this);
+    drawFlood();
+  }
 
 #ifdef ESP_PLATFORM
   const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - render_start_us);
@@ -213,15 +144,16 @@ void MochiEyesEngine::updateParams(float dt) {
   open_.step(openSpeed_, dt);
   openL_.step(openSpeed_, dt);
   openR_.step(openSpeed_, dt);
-  squish_.step(squishSpeed_, dt);
-  gazeX_.step(gazeSpeed_, dt);
-  gazeY_.step(gazeSpeed_, dt);
+  const EyeStyle& st = *look_style_;
+  squish_.step(10.0f, dt);
+  gazeX_.step(st.gaze_speed, dt);
+  gazeY_.step(st.gaze_speed, dt);
+  mouthW_.step(20.0f * st.mouth, 14.0f, 0.6f, dt);
   love_.step(5.0f, dt);
   mouthOpen_.step(15.0f, dt);
   heart_.step(8.0f, dt);
-  for (Eased* e : {&knocked_, &sweat_, &curious_, &uwu_, &xd_, &cry_}) e->step(4.0f, dt);
+  for (Eased* e : {&knocked_, &sweat_, &curious_, &uwu_, &xd_, &cry_, &confused_, &raised_}) e->step(4.0f, dt);
   sleep_.step(3.0f, dt);
-  if (sleep_.cur > 0.1f) sleepPhase_ += dt;
 
   // An effect taking over (or releasing) the eyes morphs with a pop.
   if (shownPreset() != shownPreset_) {
@@ -231,8 +163,20 @@ void MochiEyesEngine::updateParams(float dt) {
   }
   // Eye shapes spring toward their targets: under-damped, so a new
   // expression overshoots slightly and settles (squash & stretch morph).
-  leftShape_.step(leftTarget_, 16.0f, 0.68f, dt);
-  rightShape_.step(rightTarget_, 16.0f, 0.68f, dt);
+  leftShape_.step(leftTarget_, st.omega, st.zeta, dt);
+  rightShape_.step(rightTarget_, st.omega, st.zeta, dt);
+  const Look& look = face_look(shownPreset_);
+  float brow_l[kBrowParams], brow_r[kBrowParams];
+  style_brow(look.brow_l, st, brow_l);
+  style_brow(look.brow_r, st, brow_r);
+  for (int k = 0; k < kBrowParams; ++k) {
+    // A little behind the eyes, so the brows follow through.
+    brow_[0][k].step(brow_l[k], st.omega * 0.77f, st.zeta, dt);
+    brow_[1][k].step(brow_r[k], st.omega * 0.77f, st.zeta, dt);
+  }
+  cheeks_.tgt = std::max(st.blush, look.cheeks * 0.1f);
+  cheeks_.step(6.0f, dt);
+  updateAct(dt);
 
   faceSX_.step(dout_.scaleX, dout_.scaleOmega, dout_.scaleZeta, dt);
   faceSY_.step(dout_.scaleY, dout_.scaleOmega, dout_.scaleZeta, dt);
@@ -245,53 +189,102 @@ void MochiEyesEngine::updateTimers(float dt) {
   updateMouthPose(dt);
   updateTears(dt);
 
-  confused_.step(dt);
-  if (confused_.intensity > 0.1f) {
-    confused_.phase += dt * 50.0f;
-    hFlicker_ = std::sin(confused_.phase) * 8.0f * confused_.intensity;
-  } else {
-    hFlicker_ = 0.0f;
-  }
-
   // Laugh closes the mouth when it has faded.
   const bool laugh_fading = laugh_.remaining <= 0.0f && laugh_.intensity > 0.0f;
   laugh_.step(dt);
   if (laugh_fading && laugh_.intensity <= 0.1f) laugh_.intensity = 0.0f;
-  if (laugh_.intensity > 0.1f) {
-    laugh_.phase += dt;
-    vFlicker_ = std::sin(laugh_.phase * 20.0f) * 2.0f * laugh_.intensity;
-  } else {
-    vFlicker_ = 0.0f;
-  }
+  if (laugh_.intensity > 0.1f) laugh_.phase += dt;
 
   if (knocked_.cur > 0.1f) spiral_ += dt * 8.0f;
 
   updateBlink(dt);
-
-  if (idle_) {
-    idleCooldown_ -= dt;
-    if (idleCooldown_ <= 0) {
-      gazeX_.tgt = (static_cast<float>(std::rand() % 200) - 100.0f) / 100.0f;
-      gazeY_.tgt = (static_cast<float>(std::rand() % 200) - 100.0f) / 100.0f;
-      idleCooldown_ = idleInterval_ + (static_cast<float>(std::rand() % 100) / 100.0f) * idleVariation_;
-    }
-  }
 
   if (breathing_) {
     breathPhase_ += dt * breathSpeed_ * 6.28318f;
     squish_.tgt = 1.0f + std::sin(breathPhase_) * breathIntensity_;
   }
 
-  if (curious_.cur > 0.01f) {
-    // Look side to side, squinting a little toward the extremes.
-    curiousPhase_ += dt * 1.5f;
-    gazeX_.tgt = std::sin(curiousPhase_) * curious_.cur;
-    gazeY_.tgt = 0.0f;
-    const float squint = 1.0f - (std::fabs(gazeX_.tgt) * 0.15f * curious_.cur);
-    squish_.tgt = breathing_ ? squish_.tgt * squint : squint;
-  } else if (!breathing_) {
-    squish_.tgt = 1.0f;
+  if (!breathing_) squish_.tgt = 1.0f;
+
+  updateGlance(dt);
+}
+
+// Neutral, with nobody telling Pipo where to look.
+bool MochiEyesEngine::idling() const {
+  return face_look(shownPreset_).act == Act::kIdle && gazeX_.tgt == 0.0f && gazeY_.tgt == 0.0f && !trans_.active &&
+         sleep_.tgt < 0.5f && mouthAnim_ == 0;
+}
+
+// Eyes dart somewhere, stay a while and move on, never on a beat: quick
+// double looks, long stares, and home again more often than not.
+void MochiEyesEngine::updateGlance(float dt) {
+  const auto chance = [](int percent) { return std::rand() % 100 < percent; };
+  const auto between = [](float lo, float hi) { return lo + (hi - lo) * (std::rand() % 1000) * 0.001f; };
+  glanceLeft_ -= dt;
+  if (!idling() || act_ != Act::kIdle) {
+    glanceX_.tgt = glanceY_.tgt = 0.0f;
+    glanceLeft_ = std::max(glanceLeft_, 0.4f);
+  } else if (glanceLeft_ <= 0.0f) {
+    const bool away = glanceX_.tgt != 0.0f || glanceY_.tgt != 0.0f;
+    if (away && chance(55)) {
+      glanceX_.tgt = glanceY_.tgt = 0.0f;
+      glanceLeft_ = between(0.8f, 3.6f);
+    } else {
+      const float x = between(-0.62f, 0.62f);
+      if (std::fabs(x - glanceX_.tgt) > 0.55f && chance(45)) blink();  // big looks often take a blink along
+      glanceX_.tgt = x;
+      glanceY_.tgt = between(-0.42f, 0.3f);
+      glanceLeft_ = chance(35) ? between(0.16f, 0.4f) : between(0.6f, 2.4f);
+    }
   }
+  glanceX_.step(14.0f, dt);  // eyes dart, they don't drift
+  glanceY_.step(14.0f, dt);
+}
+
+// Plays the current look's act and swaps the symbol beside the head.
+void MochiEyesEngine::updateAct(float dt) {
+  const Look& look = face_look(shownPreset_);
+  const EyeStyle& st = *look_style_;
+  Act act = styled_act(look.act, st);
+  if (look.act == Act::kIdle) {
+    // One loop of a small act, then a random while of just looking about.
+    static const Act kExtras[] = {Act::kPuzzle, Act::kSwoon, Act::kPeer, Act::kWiggle};
+    act = Act::kIdle;
+    if (!idling()) {
+      idleActLeft_ = std::max(idleActLeft_, 2.0f);
+    } else if (act_ != Act::kIdle && idleActLeft_ < 0.0f) {
+      if (actT_ < act_length(act_)) act = act_;
+      else idleActLeft_ = 5.0f + (std::rand() % 90) * 0.1f;
+    } else if ((idleActLeft_ -= dt) < 0.0f) {
+      act = std::rand() % 100 < 60 ? st.idle : kExtras[std::rand() % 4];
+    }
+  }
+  if (act != act_) {
+    act_ = act;
+    actT_ = 0.0f;
+    actAmount_ = 0.0f;
+  }
+  // Waits for the new face to land, then eases in, so an act never fights
+  // the transition.
+  if (!trans_.active || trans_.swapped) {
+    actT_ += dt * st.pace;
+    actAmount_ = std::min(1.0f, actAmount_ + dt * 5.0f);
+  }
+  actPose_ = act_pose(act_, actT_, st.snap);
+  for (float* v : {&actPose_.x, &actPose_.y, &actPose_.roll, &actPose_.yaw, &actPose_.sx, &actPose_.sy}) *v *= st.reach;
+
+  const Fx want = sleep_.tgt > 0.5f ? Fx::kSnooze : look.fx;
+  if (fx_ != want) {
+    fxAmount_.tgt = 0.0f;
+    if (fxAmount_.cur < 0.08f || fx_ == Fx::kNone) {
+      fx_ = want;
+      fxT_ = 0.0f;
+      fxAmount_.cur = 0.0f;
+    }
+  }
+  if (fx_ == want) fxAmount_.tgt = want == Fx::kNone ? 0.0f : 1.0f;
+  fxT_ += dt;
+  fxAmount_.step(fxAmount_.tgt > 0.0f ? 7.0f : 18.0f, dt);
 }
 
 void MochiEyesEngine::updateBlink(float dt) {
@@ -304,9 +297,10 @@ void MochiEyesEngine::updateBlink(float dt) {
   const int roll = std::rand() % 100;
   const int type = roll < 60 ? 0 : roll < 75 ? 1 : roll < 85 ? 2 : roll < 95 ? 3 : 4;
   static const float kFrom[4] = {0.0f, 0.0f, 0.0f, 0.3f};
-  static const float kSpeed[4] = {0.0f, 6.0f, 18.0f, 14.0f};  // 0 = keep
+  static const float kSpeed[4] = {0.0f, 6.0f, 18.0f, 14.0f};  // 0 = the style's
   if (type < 4) {
-    if (kSpeed[type] > 0.0f) openSpeed_ = kSpeed[type];
+    openSpeed_ = kSpeed[type] > 0.0f ? kSpeed[type] : look_style_->blink_speed;
+    if (look_style_->shutter) openSpeed_ = look_style_->blink_speed;
     open_.cur = kFrom[type];
   } else {
     const bool left_first = (std::rand() % 2) == 0;
@@ -318,7 +312,11 @@ void MochiEyesEngine::updateBlink(float dt) {
   open_.tgt = 1.0f;
 
   const float variation = (static_cast<float>(std::rand() % 200) - 50.0f) / 100.0f;
-  blinkCooldown_ = std::max(1.0f, blinkInterval_ + variation * blinkVariation_);
+  blinkCooldown_ = std::max(1.0f, look_style_->blink_every + variation * 3.0f);
+  if (look_style_->jelly) {
+    faceSY_.v -= 2.4f;
+    faceSX_.v += 1.8f;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -326,18 +324,23 @@ void MochiEyesEngine::updateBlink(float dt) {
 // ---------------------------------------------------------------------------
 // Effects that take over the eyes (and their priority).
 int MochiEyesEngine::shownPreset() const {
-  if (knocked_.tgt > 0.5f) return kDizzyPreset;
-  if (xd_.tgt > 0.5f) return kXdPreset;
-  if (uwu_.tgt > 0.5f) return kUwuPreset;
-  if (cry_.tgt > 0.5f) return kCryPreset;
+  if (knocked_.tgt > 0.5f) return LOOK_DIZZY;
+  if (xd_.tgt > 0.5f) return LOOK_XD;
+  if (uwu_.tgt > 0.5f) return LOOK_UWU;
+  if (cry_.tgt > 0.5f) return LOOK_CRY;
+  if (love_.tgt > 0.5f) return LOOK_LOVE;
+  if (confused_.tgt > 0.5f) return LOOK_CONFUSED;
+  if (sweat_.tgt > 0.5f) return LOOK_NERVOUS;
+  if (curious_.tgt > 0.5f) return LOOK_CURIOUS;
+  if (raised_.tgt > 0.5f) return LOOK_RAISED;
   if (laugh_.intensity > 0.1f) return EXPR_JOY;
   return expr_;
 }
 
 void MochiEyesEngine::applyTargets() {
   shownPreset_ = shownPreset();
-  leftTarget_ = toShape(kExpr[shownPreset_].left);
-  rightTarget_ = toShape(kExpr[shownPreset_].right);
+  leftTarget_ = style_eye(look_eye(face_look(shownPreset_).left), *look_style_);
+  rightTarget_ = style_eye(look_eye(face_look(shownPreset_).right), *look_style_);
 }
 
 void MochiEyesEngine::processPending() {
@@ -394,7 +397,10 @@ void MochiEyesEngine::startTransition(bool mouthChange) {
   trans_.mouthChange = mouthChange;
 
   TransitionStyle style = style_;
-  if (style == TransitionStyle::kAuto) style = autoStyle(expr_, trans_.to);
+  if (style == TransitionStyle::kAuto) {
+    style = autoStyle(expr_, trans_.to);
+    if (look_style_->shutter && style == TransitionStyle::kMorph) style = TransitionStyle::kWipe;
+  }
   trans_.style = style;
 
   if (style == TransitionStyle::kSlide) {
@@ -411,7 +417,7 @@ void MochiEyesEngine::startTransition(bool mouthChange) {
   // motion enough on its own.
   const bool turn = style == TransitionStyle::kTurn;
   const bool own_motion = turn || style == TransitionStyle::kSlide;
-  trans_.antic = own_motion ? static_cast<uint8_t>(ANTIC_NONE) : kExpr[trans_.to].antic;
+  trans_.antic = own_motion ? static_cast<uint8_t>(ANTIC_NONE) : face_look(trans_.to).antic;
   trans_.anticDur = (trans_.antic != ANTIC_NONE || turn) ? kAnticDur : 0.0f;
 }
 
@@ -455,8 +461,8 @@ void MochiEyesEngine::updateDirector(float dt) {
         dout_.slideNew = -trans_.dir * 3.0f;
         break;
       case ANTIC_SQUINT:
-        dout_.open = 0.55f;
-        dout_.openOmega = 40.0f;
+        dout_.open = 0.1f;  // snaps nearly shut, then springs open
+        dout_.openOmega = 46.0f;
         dout_.openZeta = 1.0f;
         break;
       default:
@@ -562,30 +568,20 @@ void MochiEyesEngine::updatePose(float dt) {
   const float drift_roll = std::sin(time_ * 0.21f + 0.5f) * 1.5f * d;
 
   // The head follows part of the gaze; the eyes cover the rest.
-  const float yaw_t = gazeX_.cur * 44.0f * d + drift_yaw + manualYaw_ + dout_.yawOffset;
-  float pitch_t = -gazeY_.cur * 22.0f * d + drift_pitch + manualPitch_ + imuPitch_ * 0.4f * d;
+  const float yaw_t = (gazeX_.cur + glanceX_.cur) * 44.0f * d + drift_yaw + manualYaw_ + dout_.yawOffset + actPose_.yaw * actAmount_ * d;
+  float pitch_t = -(gazeY_.cur + glanceY_.cur) * 22.0f * d + drift_pitch + manualPitch_ + imuPitch_ * 0.4f * d;
   float roll_t = drift_roll + manualRoll_ + imuRoll_ * 0.4f * d;
 
-  // Dizzy and confused wobble the head; laughing bobs it; sleep nods off.
-  if (confused_.intensity > 0.05f) {
-    roll_t += std::sin(confused_.phase * 0.25f) * 7.0f * confused_.intensity * d;
-  }
+  roll_t += actPose_.roll * actAmount_ * d * 1.6f;
+  // Dizzy wobbles the head; laughing bobs it; sleep nods off.
   if (knocked_.cur > 0.05f) roll_t += std::sin(spiral_ * 0.5f) * 9.0f * knocked_.cur * d;
-  // uwu sways side to side; xd shakes with laughter.
-  roll_t += std::sin(time_ * 3.0f) * 5.0f * uwu_.cur * d;
-  pitch_t += std::sin(time_ * 17.0f) * 5.0f * xd_.cur * d;
   if (laugh_.intensity > 0.05f) {
     pitch_t += std::sin(laugh_.phase * 20.0f) * 5.0f * laugh_.intensity * d;
   }
   pitch_t -= 10.0f * sleep_.cur * d;
-  // Sobs hitch the head; talking nods it a little with each syllable.
-  if (cry_.cur > 0.05f) {
-    const float sob = std::pow(std::max(0.0f, std::sin(sobPhase_)), 6.0f);
-    pitch_t += 6.0f * sob * cry_.cur * d;
-  }
   if (posed_) pitch_t += mp_.open.x * 0.5f * d;
 
-  const float z_t = (kExpr[expr_].lean + love_.cur * 6.0f) * d;
+  const float z_t = face_look(shownPreset_).lean * d;
 
   yaw_.step(yaw_t, dout_.yawOmega, dout_.yawZeta, dt);
   pitch_.step(pitch_t, 16.0f, 0.7f, dt);
@@ -600,10 +596,13 @@ void MochiEyesEngine::updatePose(float dt) {
   const float max_gaze_x = (screenW_ - eyeW_ * 2 - spacing_) / 2.0f;
   const float max_gaze_y = (screenH_ - eyeH_) / 2.0f;
   const float translate = 1.0f - 0.35f * d;
-  pose_.tx = gazeX_.cur * max_gaze_x * translate + hFlicker_;
-  pose_.ty = gazeY_.cur * max_gaze_y * translate + vFlicker_ + std::fabs(std::sin(time_ * 8.5f)) * -1.5f * xd_.cur;
-  pose_.sx = faceSX_.x;
-  pose_.sy = faceSY_.x;
+  // Acts move the head directly: springs would round off the hops.
+  const float a = actAmount_;
+  pose_.tx = (gazeX_.cur + glanceX_.cur) * max_gaze_x * translate + actPose_.x * a;
+  pose_.ty = (gazeY_.cur + glanceY_.cur) * max_gaze_y * translate + actPose_.y * a;
+  if (laugh_.intensity > 0.1f) pose_.ty += std::sin(laugh_.phase * 20.0f) * 2.0f * laugh_.intensity;
+  pose_.sx = faceSX_.x * (1.0f + actPose_.sx * a);
+  pose_.sy = faceSY_.x * (1.0f + actPose_.sy * a);
 }
 
 // ---------------------------------------------------------------------------
@@ -613,19 +612,26 @@ FaceState MochiEyesEngine::currentFace() const {
   FaceState f;
   f.left = leftShape_.value();
   f.right = rightShape_.value();
-  const float lid = std::max(0.0f, dirOpen_.x);
+  const float lid = std::max(0.0f, dirOpen_.x) * (1.0f + (actPose_.open - 1.0f) * actAmount_);
+  for (int k = 0; k < kBrowParams; ++k) {
+    f.browL[k] = brow_[0][k].x;
+    f.browR[k] = brow_[1][k].x;
+  }
+  f.cheeks = cheeks_.cur;
+  f.gape = actPose_.mouth * actAmount_;
+  f.hearts = love_.cur > 0.05f ? heart_.cur : 0.0f;
   f.openL = open_.cur * openL_.cur * lid;
   f.openR = open_.cur * openR_.cur * lid;
   f.squish = squish_.cur;
-  // Effects override the mouth: dizzy "o", xd "D", uwu "w".
-  f.mouth = knocked_.cur > 0.5f ? MOUTH_OOO : xd_.tgt > 0.5f ? MOUTH_D : uwu_.tgt > 0.5f ? MOUTH_W : mouth_;
+  // Effects bring their own mouth.
+  f.mouth = shownPreset_ >= EXPR_COUNT ? face_look(shownPreset_).mouth : mouth_;
   f.mouthOpen = mouthOpen_.cur;
   f.mouthPop = mouthPop_.x;
   f.cyclops = cyclops_;
   f.dizzy = knocked_.cur;
   f.spin = spiral_;
   f.posed = posed_;
-  f.pose.width = mouthW_ * mp_.width.x;
+  f.pose.width = mouthW_.x * 0.68f * mp_.width.x;
   f.pose.open = std::max(0.0f, mp_.open.x);
   f.pose.curve = mp_.curve.x;
   f.pose.round = clampf(mp_.round.x, 0.0f, 1.0f);
@@ -651,21 +657,23 @@ float MochiEyesEngine::eyeCenterY() const {
   return base_y + eyeH_ * 0.5f - screenH_ * 0.5f;
 }
 
+// The mouth sits between the eyes, level with their lower half: a small
+// face in the middle of a big head is what makes it cute. Where the eyes
+// leave no room it goes below them.
 float MochiEyesEngine::mouthAnchorY(const FaceState& face) const {
-  // Anchored to the eye height without blinks, so the mouth does not bob
-  // every time the eyes close.
-  // Eyes cupped downward (negative bend) reach lower.
-  const float scale_y = (eyeH_ / 40.0f) * face.squish;
-  // Cupped eyes lifted to stay centred (uwu) reach less low.
-  const auto extent = [&](const EyeShape& e) {
-    const float cup = std::max(0.0f, -e[kBend]);
-    const float lift = std::min(0.0f, e[kOy]) * std::min(1.0f, cup * 0.25f);
-    return (e[kH] + 2.0f * (cup + lift)) * scale_y;
-  };
-  const float lh = extent(face.left);
-  const float rh = face.cyclops ? 0.0f : extent(face.right);
-  const float spiral = 2.0f * spiralRadius() * face.dizzy;
-  return eyeCenterY() + std::max({lh, rh, spiral}) * 0.5f + 4.0f;
+  const float sx = eyeW_ / 40.0f;
+  const float sy = eyeH_ / 40.0f;
+  const auto inner = [&](const EyeShape& e) { return (e[kOx] + e[kW] * 0.5f + std::max(0.0f, e[kFold])) * sx; };
+  const float gap = eyeW_ + spacing_ - inner(face.left) - (face.cyclops ? 0.0f : inner(face.right));
+  const float tall = std::max(face.left[kH] + face.left[kOy] * 2.0f, face.right[kH] + face.right[kOy] * 2.0f) * sy;
+  const float between = eyeCenterY() + 11.0f * sy;
+  const float below = std::max(between, eyeCenterY() + tall * 0.5f + 1.0f);
+  const float room = clampf((gap - mouthW_.x * 0.62f) * 0.2f, 0.0f, 1.0f);
+  return below + (between - below) * room;
+}
+
+void MochiEyesEngine::drawPiece(void* self, Path&, Fill fill) {
+  static_cast<MochiEyesEngine*>(self)->fillPath(fill, 0.0f);  // always path_
 }
 
 void MochiEyesEngine::renderFace(const FaceState& face, float offsetX, bool primary) {
@@ -675,7 +683,6 @@ void MochiEyesEngine::renderFace(const FaceState& face, float offsetX, bool prim
 
   const float scale_x = eyeW_ / 40.0f;
   const float scale_y = (eyeH_ / 40.0f) * face.squish;
-  const float radius_scale = std::min(scale_x, scale_y);
 
   // Design-space shape -> pixels. The right eye mirrors the preset.
   EyeShape eyes[2];
@@ -683,18 +690,7 @@ void MochiEyesEngine::renderFace(const FaceState& face, float offsetX, bool prim
     const EyeShape& s = i ? face.right : face.left;
     const float open = i ? face.openR : face.openL;
     const float mirror = i ? -1.0f : 1.0f;
-    EyeShape& o = eyes[i];
-    o.p[kW] = s[kW] * scale_x;
-    o.p[kH] = std::max(1.0f, s[kH] * scale_y * open);
-    o.p[kOx] = s[kOx] * scale_x * mirror;
-    o.p[kOy] = s[kOy] * scale_y;
-    o.p[kSt] = s[kSt] * mirror;
-    o.p[kSb] = s[kSb] * mirror;
-    o.p[kRt] = std::max(0.0f, s[kRt] * radius_scale);
-    o.p[kRb] = std::max(0.0f, s[kRb] * radius_scale);
-    o.p[kBend] = s[kBend] * scale_y;
-    o.p[kFold] = s[kFold] * scale_x * mirror;
-    o.p[kShine] = s[kShine] * scale_y * open;
+    eyes[i] = scale_eye(s, scale_x, scale_y, open, mirror, look_style_->shutter);
   }
 
   const int16_t left_x = (screenW_ - (eyeW_ + spacing_ + eyeW_)) / 2;
@@ -728,6 +724,14 @@ void MochiEyesEngine::renderFace(const FaceState& face, float offsetX, bool prim
     }
     fillPath(Fill::kSolid, 0.0f);
 
+    if (face.hearts > 0.05f) {
+      const float beat = 1.0f + std::sin(heartPulse_) * 0.06f;
+      local_.clear();
+      add_heart(local_, eye_cx[i] + eyes[i][kOx], eye_cy, face.hearts * beat * 0.98f * std::min(scale_x, scale_y));
+      if (rim && canvas_.valid()) fillCopy(local_, rim_fill, -rim_z * 0.6f);
+      fillCopy(local_, Fill::kSolid, 0.0f);
+    }
+
     if (face.dizzy > 0.05f) {
       // Spinning spiral, mirrored on the right eye, with its own side walls.
       const float r = spiralRadius() * face.dizzy;
@@ -739,37 +743,33 @@ void MochiEyesEngine::renderFace(const FaceState& face, float offsetX, bool prim
       fillCopy(local_, Fill::kSolid, 0.0f);
     }
 
-    if (primary) {
-      float x0, y0, x1, y1;
-      path_.bounds(x0, y0, x1, y1);
-      eyeBox_[i] = Box{static_cast<int16_t>(std::floor(x0)), static_cast<int16_t>(std::floor(y0)),
-                       static_cast<int16_t>(std::max(1.0f, std::ceil(x1) - std::floor(x0))),
-                       static_cast<int16_t>(std::max(1.0f, std::ceil(y1) - std::floor(y0)))};
-    }
-    build_eye_shine(path_, eyes[i], eye_cx[i], eye_cy);
+    build_eye_star(path_, eyes[i], eye_cx[i], eye_cy);
     if (path_.nc) fillPath(Fill::kClear, 0.0f);
+
+    const float mirror = i ? -1.0f : 1.0f;
+    build_brow(path_, i ? face.browR : face.browL, eye_cx[i], eye_cy, scale_x, scale_y, mirror);
+    if (path_.nc) fillPath(Fill::kSolid, 0.0f);
+    if (face.cheeks > 0.1f) {
+      path_.clear();
+      path_.ellipse(eye_cx[i] - 19.0f * scale_x * mirror, eye_cy + 15.0f * scale_y, 6.5f * scale_x * face.cheeks,
+                    3.2f * scale_y * std::min(1.0f, face.cheeks * 1.3f));
+      fillPath(Fill::kDither50, 0.0f);
+    }
   }
 
   if (primary) drawDizzyStars(face, true);
 
-  if (primary) {
-    if (face.cyclops) eyeBox_[1].w = eyeBox_[1].h = 0;
-    boxRadius_ = static_cast<uint8_t>(std::max(2.0f, std::min(face.left[kRt], face.left[kRb]) * radius_scale));
-  }
-
   // Mouth
   const float ay = mouthAnchorY(face);
-  const Vec2 anchor = proj_.project(0.0f, ay);
-  if (primary) {
-    mouthBox_ = Box{static_cast<int16_t>(anchor.x - mouthW_ * 0.5f), static_cast<int16_t>(anchor.y), mouthW_,
-                    static_cast<int16_t>(mouthH_ + static_cast<int16_t>(face.mouthOpen * 8) + 6)};
-  }
-  if (anchor.y > screenH_ - 8) return;
-
-  if (face.posed) {
+  if (face.gape > 1.5f && !face.posed) {
+    path_.clear();
+    const float r = face.gape * 0.5f;
+    path_.ellipse(0.0f, ay + r, r * 0.95f, r);
+    if (r > 4.0f) path_.ellipse(0.0f, ay + r * 1.35f, r * 0.45f, r * 0.3f, true);
+  } else if (face.posed) {
     build_mouth_pose(path_, face.pose, 0.0f, ay);
   } else {
-    build_mouth(path_, face.mouth, mouthW_, face.mouthOpen, 0.0f, ay);
+    build_mouth(path_, face.mouth, mouthW_.x, face.mouthOpen, 0.0f, ay);
   }
   if (face.mouthPop < 0.999f || face.mouthPop > 1.001f) {
     // Squash the mouth vertically around its middle (and widen it a little
@@ -783,55 +783,6 @@ void MochiEyesEngine::renderFace(const FaceState& face, float offsetX, bool prim
     }
   }
   fillPath(Fill::kSolid, 0.0f);
-}
-
-// ---------------------------------------------------------------------------
-// 2D overlays, anchored to the projected eye and mouth boxes
-// ---------------------------------------------------------------------------
-void MochiEyesEngine::fillRoundRect(int x, int y, int w, int h, int r, uint8_t color) {
-  display_.set_color(color);
-  display_.fill_round_rect(x, y, w, h, r);
-}
-
-void MochiEyesEngine::fillCircle(int x, int y, int r, uint8_t color) {
-  display_.set_color(color);
-  display_.fill_circle(x, y, r);
-}
-
-void MochiEyesEngine::drawLine(int x0, int y0, int x1, int y1) {
-  display_.set_color(1);
-  display_.draw_line(x0, y0, x1, y1);
-}
-
-void MochiEyesEngine::eraseEyes(int16_t pad) {
-  display_.set_color(0);
-  for (int i = 0; i < (cyclops_ ? 1 : 2); ++i) {
-    const Box& b = eyeBox_[i];
-    if (b.w + pad * 2 > 0 && b.h + pad * 2 > 0) display_.fill_box(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2);
-  }
-}
-
-void MochiEyesEngine::drawHeart(int16_t cx, int16_t cy, float scale) {
-  if (scale < 0.1f || !canvas_.valid()) return;
-  const float pulse = 1.0f + std::sin(heartPulse_) * 0.15f;
-  const float s = std::max(0.65f, scale * pulse * 0.92f);
-  const Vec2* h = kHeart;
-  path_.clear();
-  for (int i = 0; i < 32; ++i) path_.add(cx + 0.5f + h[i].x * s, cy + 0.5f + h[i].y * s + 2.0f * s);
-  path_.close_contour();
-  canvas_.fill(path_, Fill::kSolid);
-}
-
-// Heart eyes for love; blush for love and uwu.
-void MochiEyesEngine::drawLoveOverlay() {
-  const Box& l = eyeBox_[0];
-  const Box& r = eyeBox_[1];
-  if (love_.cur >= 0.1f) {
-    if (heart_.cur >= 0.9f) eraseEyes(6);
-    drawHeart(l.cx(), l.cy(), heart_.cur);
-    if (!cyclops_) drawHeart(r.cx(), r.cy(), heart_.cur);
-  }
-  drawBlush(std::max(love_.cur, uwu_.cur));
 }
 
 // ---------------------------------------------------------------------------
@@ -862,12 +813,11 @@ void MochiEyesEngine::updateMouthPose(float dt) {
     if (mouthAnimLeft_ <= 0.0f) mouthAnim_ = 0;
   }
   const bool laughing = laugh_.intensity > 0.1f;
-  const bool crying = cry_.tgt > 0.5f;
-  const bool active = mouthAnim_ != 0 || laughing || crying;
+  const bool active = mouthAnim_ != 0 || laughing;
 
   // Rest pose that lines up with the static mouth shapes.
   float rest_curve = 0.0f;
-  if (mouth_ == MOUTH_SMILE) rest_curve = 5.0f;
+  if (mouth_ == MOUTH_SMILE || mouth_ == MOUTH_GRIN || mouth_ == MOUTH_W) rest_curve = 4.5f;
   if (mouth_ == MOUTH_FROWN) rest_curve = -4.0f;
 
   if (active && !posed_) {
@@ -934,15 +884,6 @@ void MochiEyesEngine::updateMouthPose(float dt) {
     curve = -1.0f;
     width = 1.05f;
     mouthPhase_ += dt * 16.0f;
-  } else if (crying) {
-    // Trembling frown that opens into a wail with each sob.
-    const float sob = std::pow(std::max(0.0f, std::sin(sobPhase_)), 6.0f);
-    wave = 1.0f;
-    curve = -4.0f;
-    open = 5.0f * sob;
-    round = 0.6f;
-    width = 0.9f;
-    mouthPhase_ += dt * 12.0f;
   }
 
   mouthWave_ += (wave - mouthWave_) * std::min(1.0f, dt * 10.0f);
@@ -964,8 +905,9 @@ void MochiEyesEngine::updateMouthPose(float dt) {
 // Tears
 // ---------------------------------------------------------------------------
 void MochiEyesEngine::updateTears(float dt) {
+  // Cry for long enough and the room fills up.
+  flood_ = clampf(flood_ + dt * (cry_.tgt > 0.5f ? 0.14f : -1.6f), 0.0f, 1.0f);
   if (cry_.cur < 0.05f) return;
-  sobPhase_ += dt * 3.9f;  // a sob about every 1.6 s
   const float fall_limit = screenH_ * 0.5f + 6.0f;
   for (Tear& t : tears_) {
     if (t.wait > 0.0f) {
@@ -1010,6 +952,23 @@ void MochiEyesEngine::drawTears() {
   }
 }
 
+// The tears collect at the bottom of the screen, in screen space, so Pipo
+// bobs in them.
+void MochiEyesEngine::drawFlood() {
+  if (flood_ < 0.03f) return;
+  const float top = screenH_ - 15.0f * flood_;
+  for (int layer = 0; layer < 2; ++layer) {
+    path_.clear();
+    for (int i = 0; i <= 16; ++i) {
+      path_.add(i * screenW_ / 16.0f, top + layer * 3.0f + 1.7f * std::sin(i * 0.9f + time_ * (layer ? 3.1f : -2.4f)));
+    }
+    path_.add(screenW_, screenH_);
+    path_.add(0.0f, screenH_);
+    path_.close_contour();
+    canvas_.fill(path_, layer ? Fill::kDither50 : Fill::kDither25);
+  }
+}
+
 float MochiEyesEngine::spiralRadius() const { return std::min(eyeW_, eyeH_) * 0.46f; }
 
 // Stars orbiting above the head while dizzy. The orbit is a flat ellipse
@@ -1030,71 +989,13 @@ void MochiEyesEngine::drawDizzyStars(const FaceState& face, bool front) {
   }
 }
 
-// Dithered cheeks under the outer half of each eye, projected with the face.
-void MochiEyesEngine::drawBlush(float amount) {
-  if (amount < 0.3f || !canvas_.valid()) return;
-  const float limit = screenH_ * 0.5f - 4.0f;
-  for (int i = 0; i < (cyclops_ ? 1 : 2); ++i) {
-    const float side = i ? 1.0f : -1.0f;
-    path_.clear();
-    path_.ellipse(eyeLocalX_[i] + side * eyeW_ * 0.3f, std::min(eyeLocalBottom_[i] + 4.0f, limit), 6.0f * amount, 2.6f);
-    fillPath(Fill::kDither50, 0.0f);
-  }
-}
-
-void MochiEyesEngine::drawSweat() {
-  if (sweat_.cur < 0.1f) return;
-  for (int i = 0; i < 3; i++) {
-    sweatY_[i] += 0.5f * sweat_.cur;
-    if (sweatY_[i] > 20 + (std::rand() % 10)) {
-      if (i == 0) {
-        sweatX_[i] = std::rand() % 30;
-      } else if (i == 1) {
-        sweatX_[i] = 30 + (std::rand() % (screenW_ - 60));
-      } else {
-        sweatX_[i] = screenW_ - 30 + (std::rand() % 30);
-      }
-      sweatY_[i] = 2;
-      sweatSize_[i] = 2;
-    }
-    sweatSize_[i] = std::max(1.0f, sweatSize_[i] + (sweatY_[i] < 15 ? 0.3f : -0.1f));
-    const float size = sweatSize_[i] * sweat_.cur;
-    if (size >= 1.0f) {
-      fillRoundRect(static_cast<int16_t>(sweatX_[i]), static_cast<int16_t>(sweatY_[i]), static_cast<int16_t>(size),
-                    static_cast<int16_t>(size * 1.5f), 3, 1);
-    }
-  }
-}
-
-void MochiEyesEngine::drawSleepOverlay() {
-  if (sleep_.cur < 0.3f) return;
-  // "Zzz" floats up from the top right of the right eye and loops.
-  const int16_t base_x = eyeBox_[1].x + eyeBox_[1].w - 4;
-  const int16_t drift = static_cast<int16_t>(sleepPhase_ * 12.0f);
-  const int16_t y = eyeBox_[1].y - drift;
-  if (drift > 30) {
-    sleepPhase_ = 0.0f;
-    return;
-  }
-  if (y > 0 && y < screenH_) {
-    display_.set_color(1);
-    display_.set_font_small();
-    if (drift < 10) {
-      display_.draw_text(base_x + 2, y, "z");
-    } else if (drift < 20) {
-      display_.draw_text(base_x, y, "Zz");
-    } else {
-      display_.draw_text(base_x - 2, y, "Zzz");
-    }
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 void MochiEyesEngine::setExpression(Expression expr) {
   // Applied by the director on the next frame (see processPending).
   pendingExpr_ = expr < EXPR_COUNT ? expr : EXPR_NORMAL;
+  pendingMouth_ = face_look(pendingExpr_).mouth;
   pendingDirty_ = true;
 }
 
@@ -1111,7 +1012,6 @@ void MochiEyesEngine::set_mood(int mood) {
   static const Expression kMood[4] = {EXPR_NORMAL, EXPR_SLEEPY, EXPR_ANGRY, EXPR_HAPPY};
   reset_emotions();
   mouthOpen_.set(0.0f);
-  setMouthShape(MOUTH_SMILE);
   setExpression(mood >= 0 && mood < 4 ? kMood[mood] : EXPR_NORMAL);
 }
 
@@ -1138,13 +1038,13 @@ void MochiEyesEngine::clearOverlays(bool all) {
   love_.set(0.0f);
   cry_.set(0.0f);
   laugh_.intensity = 0.0f;
-  hFlicker_ = vFlicker_ = 0.0f;
   if (!all) return;
+  raised_.set(0.0f);
   curious_.set(0.0f);
   sweat_.set(0.0f);
   sleep_.set(0.0f);
   curiousPhase_ = 0.0f;
-  confused_ = Timed{};
+  confused_.set(0.0f);
   laugh_ = Timed{};
   gazeX_.tgt = gazeY_.tgt = 0.0f;
   mouthOpen_.tgt = 0.0f;
@@ -1175,12 +1075,19 @@ void MochiEyesEngine::wink(bool left) {
   squish_.tgt = 1.0f;
 }
 
-void MochiEyesEngine::startTimed(Timed& t, float seconds) {
+void MochiEyesEngine::anim_laugh() {
   clearOverlays(true);
-  t.remaining = seconds;
-  t.intensity = 1.0f;
-  t.phase = 0.0f;
+  laugh_.remaining = 1.6f;
+  laugh_.intensity = 1.0f;
+  laugh_.phase = 0.0f;
 }
+
+void MochiEyesEngine::anim_confused() {
+  clearOverlays(true);
+  confused_.tgt = 1.0f;
+}
+
+void MochiEyesEngine::set_eyebrows(bool on) { raised_.tgt = on ? 1.0f : 0.0f; }
 
 void MochiEyesEngine::anim_love() {
   clearOverlays(true);
@@ -1192,7 +1099,6 @@ void MochiEyesEngine::anim_cry() {
   clearOverlays(true);
   setExpression(EXPR_SAD);
   cry_.tgt = 1.0f;
-  sobPhase_ = 0.0f;
   tears_[0] = Tear{};
   tears_[1] = Tear{};
   tears_[1].wait = 0.45f;  // the eyes take turns
@@ -1238,16 +1144,14 @@ void MochiEyesEngine::start_mouth_anim(int anim, uint32_t duration_ms) {
 
 void MochiEyesEngine::trigger_sleep() {
   reset_emotions();
-  // Auto-blink and idle would re-open the eyes while they close.
+  // Auto-blink would re-open the eyes while they close.
   autoBlink_ = false;
-  idle_ = false;
   // Start fully open so is_sleep_done() cannot fire mid-blink.
   open_.cur = openL_.cur = openR_.cur = 1.0f;
   openSpeed_ = 1.5f;  // slow, graceful close
   open_.tgt = 0.0f;
   sleep_.tgt = 1.0f;
-  sleepPhase_ = 0.0f;
-  setMouthShape(MOUTH_FLAT);
+  setMouthShape(MOUTH_TINY);
   // No wind-up or head turn while falling asleep.
   trans_ = Transition{};
   dout_ = DirectorOut{};
@@ -1257,17 +1161,17 @@ void MochiEyesEngine::trigger_sleep() {
 
 bool MochiEyesEngine::is_sleep_done() const { return open_.cur < 0.05f && sleep_.cur > 0.9f; }
 
-void MochiEyesEngine::set_autoblinker(bool active, float interval, float variation) {
-  autoBlink_ = active;
-  blinkInterval_ = clampf(interval, 0.5f, 60.0f);
-  blinkVariation_ = variation;
-}
-
-void MochiEyesEngine::set_idle_mode(bool active, float interval, float variation) {
-  idle_ = active;
-  idleInterval_ = interval;
-  idleVariation_ = variation;
-  if (active) idleCooldown_ = 0.5f;
+void MochiEyesEngine::set_eye_style(int index) {
+  if (index < 0 || index >= kEyeStyles || index == styleIndex_) return;
+  styleIndex_ = index;
+  look_style_ = &eye_style(index);
+  openSpeed_ = look_style_->blink_speed;
+  applyTargets();
+  // Pops into the new shape, with a blink to hide the join.
+  faceSY_.v += 2.6f;
+  faceSX_.v -= 1.6f;
+  mouthPop_.snap(0.3f);
+  blink();
 }
 
 void MochiEyesEngine::set_breathing(bool active, float intensity, float speed) {
@@ -1276,11 +1180,6 @@ void MochiEyesEngine::set_breathing(bool active, float intensity, float speed) {
   set_breathing_speed(speed);
   if (!active) squish_.tgt = 1.0f;
 }
-
-// The `gs` setting's default of 6 is the speed gaze always moved at (4/s).
-void MochiEyesEngine::setGazeSpeed(float s) { gazeSpeed_ = clampf(s, 1.0f, 30.0f) * (4.0f / 6.0f); }
-void MochiEyesEngine::setOpennessSpeed(float s) { openSpeed_ = clampf(s, 1.0f, 60.0f); }
-void MochiEyesEngine::setSquishSpeed(float s) { squishSpeed_ = clampf(s, 1.0f, 60.0f); }
 
 void MochiEyesEngine::set_breathing_intensity(float v) { breathIntensity_ = clampf(v, 0.0f, 0.2f); }
 void MochiEyesEngine::set_breathing_speed(float v) { breathSpeed_ = clampf(v, 0.1f, 1.0f); }

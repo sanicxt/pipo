@@ -162,11 +162,7 @@ export function App() {
     <OledMirror
       variant={variant}
       config={{
-        ew: s.settings.ew,
-        eh: s.settings.eh,
-        es: s.settings.es,
-        er: s.settings.er,
-        mw: s.settings.mw,
+        style: s.settings.ep,
         expression: s.currentExpression,
         mouth: s.currentMouth,
         lookX: s.currentLook.x,
