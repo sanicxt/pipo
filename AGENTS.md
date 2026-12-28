@@ -23,7 +23,7 @@ sensor. It is controlled over BLE from the companion app in `pipo/`
 | `pipo/web/` | Web host: `<lynx-view>` page, Web Bluetooth (`src/web-ble.ts`), PWA manifest and service worker (`public/`) |
 | `pipo/android/` | Android host (Kotlin, LynxView): BLE GATT queue, `PipoHost`, notification forwarding |
 | `tools/face_sim/` | Host simulator for the face engine (see below) |
-| `components/pipo_core/src/gesture_classifier.cpp` | Hardware-free gesture classifier; `gesture_service.cpp` feeds it IMU and touch samples. Host test: `tools/gesture_sim/test.sh` (synthetic motion traces; add a case before tuning) |
+| `components/pipo_core/src/gesture_classifier.cpp` | Hardware-free gesture classifier; `gesture_service.cpp` feeds it IMU and touch samples. Host test: `tools/gesture_sim/test.sh` (physics simulator, see below) |
 | `API.md` | BLE command reference; keep it in sync with `command_router.cpp` |
 
 ## Build
@@ -106,6 +106,33 @@ tools/face_sim/size.sh            # linked flash/RAM size of the engine (after i
   visual changes, check that only the expected cases differ, review the
   frames, then `save`.
 - `tools/face_sim/out/` is git-ignored.
+
+## Gesture simulator (`tools/gesture_sim/`)
+
+`test.sh` builds and runs `gesture_mc`, a Monte Carlo test of the real
+classifier on simulated physics: a rigid Pipo on four feet standing on a
+desk, a mat or a bouncy bed (each with its own spring and damping), hands
+that grip, lift, slide and tremble, a fingertip that also drives the touch
+sensor, knuckle knocks, and the IMU as the firmware sees it (DLPF, bias,
+scale error, noise, clipping, mount calibration, 200 Hz FIFO read once per
+frame). Each scenario runs many times with random people, surfaces and
+sensors and the report is a confusion matrix per surface. The full suite
+exits non-zero below its targets (95% overall, 88% per gesture, at most 1%
+false or repeated recognitions).
+
+```sh
+tools/gesture_sim/test.sh                 # full suite (~20 s)
+tools/gesture_sim/test.sh -n 10 -o pat -v # 10 runs of scenarios matching "pat", print misses
+build/gesture_sim/gesture_mc --trace pickup desk 3 out.csv   # dump one run's samples
+DUMP_WINDOWS=1 build/gesture_sim/gesture_mc -o knock           # features of every window
+```
+
+- `sim_world.hpp` is the physics, `sim_device.hpp` the sensor, touch module
+  and `GestureService` emulation, `gesture_mc.cpp` the scenarios.
+- Add a scenario for a misfire before tuning, and check the whole suite
+  after: thresholds trade one gesture against another.
+- The driver's Mahony filter lives in `include/pipo/mahony_filter.hpp` so
+  the simulator runs the same code.
 
 ## Engine notes
 
