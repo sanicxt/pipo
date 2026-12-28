@@ -66,10 +66,11 @@ export function ClockTab() {
     BASE_SCREEN_OFF.includes(s.settings.so) ? BASE_SCREEN_OFF : [...BASE_SCREEN_OFF, s.settings.so].sort((a, b) => a - b)
   ).map((value) => ({ value, label: value === 0 ? 'Never' : `${value} min` }));
 
+  const pipoSeconds = s.clockSeconds + Math.max(0, Math.floor((now.getTime() - s.clockSecondsAt) / 1000));
   let drift: number | null = null;
   if (s.connected) {
     const localSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-    const devSec = ((s.clockSeconds % 86400) + 86400) % 86400;
+    const devSec = pipoSeconds % 86400;
     let diff = Math.abs(localSec - devSec);
     if (diff > 43200) diff = 86400 - diff;
     drift = Math.round(diff / 60);
@@ -171,7 +172,7 @@ export function ClockTab() {
         </view>
         <text className="t-small plum-muted" style={{ marginTop: '4px' }}>
           {s.connected
-            ? `${here} ${formatted.time}${formatted.period ? ` ${formatted.period}` : ''} · Pipo ${formatDeviceClock(s.clockSeconds, s.clock24Hour)}`
+            ? `${here} ${formatted.time}${formatted.period ? ` ${formatted.period}` : ''} · Pipo ${formatDeviceClock(pipoSeconds % 86400, s.clock24Hour)}`
             : "Disconnected · Connect to sync Pipo's clock"}
         </text>
         <view style={{ marginTop: '20px' }}>

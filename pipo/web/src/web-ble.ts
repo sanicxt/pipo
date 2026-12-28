@@ -31,7 +31,7 @@ interface Bluetooth {
   getDevices?(): Promise<Device[]>;
 }
 
-function b64ToBytes(s: string): Uint8Array {
+function b64ToBytes(s: string): Uint8Array<ArrayBuffer> {
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -52,6 +52,9 @@ function supportIssue(): string {
   const ua = navigator.userAgent;
   const brands = nav.userAgentData?.brands?.map((b) => b.brand.toLowerCase()) ?? [];
   const isBrave = Boolean(nav.brave) || brands.some((b) => b.includes('brave'));
+  if (/\b(iphone|ipad|crios|fxios)\b/i.test(ua)) {
+    return "Browsers on iPhone and iPad don't support Web Bluetooth. Use a computer or an Android phone.";
+  }
   const isFirefox = /\bfirefox\b|\bfxios\b/i.test(ua);
   const isChromium =
     !isFirefox &&

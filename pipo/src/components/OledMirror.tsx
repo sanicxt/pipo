@@ -71,9 +71,18 @@ export function OledMirror(props: MirrorProps) {
     let lastAction = 0;
     let wasPowered = false;
 
+    let offFrames = 0;
+
     const tick = () => {
       const p = propsRef.current;
       const now = Date.now();
+      // Off, the eyes close and then nothing moves: stop drawing until power
+      // is back.
+      offFrames = p.power ? 0 : offFrames + 1;
+      if (offFrames > 75) {
+        last = now;
+        return;
+      }
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
 

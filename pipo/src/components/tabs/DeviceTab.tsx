@@ -17,7 +17,7 @@ import type { ThemePreference } from '../../App';
 import {
   batteryLabel,
   bleState,
-  fetchWifiCredentials,
+  fetchWifiPassword,
   getHostInfo,
   pipoStore,
   saveWifiCredentials,
@@ -301,19 +301,19 @@ export function DeviceTab({
   const saveWifi = async () => {
     if (!ssid) return;
     setWifiSaving(true);
-    await saveWifiCredentials(ssid, pass);
+    const saved = await saveWifiCredentials(ssid, pass);
     setWifiSaving(false);
-    showToast('WiFi saved');
+    if (saved) showToast('WiFi saved');
   };
   const revealPass = async () => {
     const next = !showPass;
     setShowPass(next);
-    if (next) {
-      await fetchWifiCredentials();
-      setTimeout(() => {
-        setPass(bleState.wifi.pass);
-        setPassSeed((x) => x + 1);
-      }, 450);
+    // Only fills an empty box, so what is being typed stays.
+    if (next && !pass) {
+      const stored = await fetchWifiPassword();
+      if (stored === null) return showToast("Pipo didn't answer");
+      setPass(stored);
+      setPassSeed((x) => x + 1);
     }
   };
 
@@ -702,11 +702,11 @@ export function DeviceTab({
             <SliderRow
               label="BLE awake window"
               value={s.bleWindowMs}
-              min={0}
+              min={30000}
               max={300000}
               step={15000}
               accent="sky"
-              format={(v) => (v === 0 ? 'Always on' : `${Math.round(v / 1000)} s`)}
+              format={(v) => `${Math.round(v / 1000)} s`}
               disabled={!on}
               onCommit={(v) => {
                 setBleWindowMs(v);
