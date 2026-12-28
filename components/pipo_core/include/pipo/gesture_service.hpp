@@ -84,6 +84,8 @@ class GestureService {
     /// Name of the gesture recognised by the last poll() ("pat", "spin"…),
     /// cleared by reading it. Sent to the app as the gesture notification.
     std::string take_event() { return std::move(event_); }
+    /// True once when a reaction's time is up, cleared by reading it.
+    bool take_reaction_end() { return std::exchange(reaction_ended_, false); }
     // Debug: one "gdbg:" line per gesture window (what it measured and how
     // every gesture scored), sent over BLE so tuning works off the cable.
     void set_debug(bool on) { debug_ = on; }
@@ -133,7 +135,6 @@ class GestureService {
         uint8_t tap_count = 0;
         bool was_touch = false;
         uint32_t press_ms = 0;
-        float start_tilt = 0.0f;
 
         static constexpr uint32_t kWaitMs = 500;
         static constexpr uint32_t kCaptureMs = 3000;
@@ -153,7 +154,6 @@ class GestureService {
             tap_count = 0;
             was_touch = false;
             press_ms = 0;
-            start_tilt = 0.0f;
         }
     };
     CalibrationState calib_{};
@@ -177,9 +177,10 @@ class GestureService {
     static constexpr int kLabelCount = kGestureCount;
     const char* labels_[kLabelCount] = {"pat",  "shake", "swipe", "pickup", "double", "knock",
                                         "spin", "flip",  "toss",  "rock",   "hug"};
-    std::string actions_[kLabelCount] = {"happy",    "angry",  "curious", "neutral", "joy",  "surprised",
+    std::string actions_[kLabelCount] = {"happy",    "angry",  "curious", "awe",     "joy",  "surprised",
                                          "confused", "scared", "glee",    "serene",  "love"};
     std::string event_;
+    bool reaction_ended_ = false;
     bool debug_ = false;
     std::string debug_line_;
 

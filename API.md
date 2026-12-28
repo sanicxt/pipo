@@ -95,7 +95,7 @@ fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device
 - `gc`
 - `gi`
 - `gs:` gesture settings payload
-- `grt=<ms>` how long a reaction is shown
+- `grt=<ms>` how long a reaction is shown; afterwards Pipo goes back to the face it had, unless the app changed it meanwhile (reactions don't stop shuffle)
 - `gcf=<percent>` match confidence: how clearly the best gesture must beat the runner-up (0 accepts any match)
 - `gcd=<ms>` cooldown after a reaction
 - `gst=<dps>` shake, `gpt=<g>` pat, `gvt=<g>` swipe, `gtt=<0-1>` touch share, `gtd=<deg>` pickup tilt thresholds
@@ -105,18 +105,22 @@ fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device
 
 How gestures are classified (`gesture_classifier.cpp`, host test in `tools/gesture_sim/test.sh`):
 the IMU samples at 200 Hz into its FIFO (~94 Hz low-pass) and every sample is classified, so
-10-20 ms jolts like a knock are caught even though the main loop runs at 30 Hz. A window opens on the first jolt, rotation, tilt or touch and closes once Pipo has been still for
-150 ms (250 ms to 1.2 s, and always 250 ms before a held touch would open the menu). Each gesture
-is then scored against its threshold. Indices are fixed (`ga=<index>:<action>`); new gestures are appended.
+10-20 ms jolts like a knock are caught even though the main loop runs at 30 Hz. The classifier
+tracks which way is up (gyro, corrected by the accelerometer), so it can split motion into
+vertical and sideways parts, measure height since Pipo last rested, and tell resting from held.
+A window opens on the first jolt, rotation, tilt, lift or touch and closes once Pipo has been
+still for 150 ms (250 ms to 1.2 s, and always 250 ms before a held touch would open the menu).
+A possible pickup then waits up to 500 ms to see whether Pipo is held or settles back. Each
+gesture is then scored against its threshold. Indices are fixed (`ga=<index>:<action>`); new gestures are appended.
 
 | # | Name | Detected as | Needs |
 |---|---|---|---|
 | 0 | `pat` | a vertical jolt while touched, or a tap (press under 600 ms) with the body still | touch |
-| 1 | `shake` | rotation or sideways jolts that change direction several times | IMU |
-| 2 | `swipe` | a sideways jolt while touched | both |
-| 3 | `pickup` | tilting away from the resting pose, or a sustained upward push (setting down does not count) | IMU |
+| 1 | `shake` | rotation or sideways swings that keep changing direction (a sustained rhythm, not one bounce) | IMU |
+| 2 | `swipe` | a sideways push while touched | both |
+| 3 | `pickup` | lifted (about 3 cm) or tilted off a rest, and still held afterwards (setting down, sliding and spinning on the desk do not count) | IMU |
 | 4 | `double` | more taps than a pat needs | touch |
-| 5 | `knock` | one short jolt with nobody touching (on Pipo or the desk) | IMU |
+| 5 | `knock` | one short jolt that dies away, on a resting Pipo nobody touches (on Pipo or the desk) | IMU |
 | 6 | `spin` | retired: never reported, index reserved | — |
 | 7 | `flip` | turned upside down | IMU |
 | 8 | `toss` | retired (fired on ordinary handling); a toss now reads as a pickup | — |
@@ -130,7 +134,8 @@ the app hides them.
 
 `gdbg:on` / `gdbg:off` (`gdbg` toggles) streams one status line per gesture window for tuning on
 real hardware, RAM only and off at boot:
-`gdbg:<winner> c<conf%> w<window ms> g<peak dps> z<g> xy<g> t<tilt°> y<yaw°> tp<touch %>[T] st<strong ms> r<rev>/<soft> k<taps> | <name><score> …`.
+`gdbg:<winner> c<conf%> w<window ms> g<peak dps> z<g> xy<g> p<push g> t<tilt°> y<yaw°> h<lift cm>[R][H] tp<touch %>[T] st<strong ms> d<decay> r<rev>/<soft> k<taps> | <name><score> …`
+(`R` rested before, `H` held after, `d` how much of the peak jolt is left 150 ms later).
 The app shows it under Moves → Tuning in developer builds only (`PIPO_DEV=1`, which
 `bun run android` sets); debug APKs also log it to `adb logcat -s PipoGest`.
 

@@ -147,13 +147,14 @@ void GestureService::log_decision(const GestureDecision& d) {
              (unsigned)d.confidence, winner);
     if (!debug_) return;
 
-    // Kept under ~180 bytes so it fits one notification.
+    // Kept under 240 bytes so it fits one notification at the usual MTU.
     char line[240];
     int n = std::snprintf(line, sizeof(line),
-                          "gdbg:%s c%u w%u g%.0f z%.2f xy%.2f t%.0f y%.0f tp%u%s st%u r%u/%u k%u |",
+                          "gdbg:%s c%u w%u g%.0f z%.2f xy%.2f p%.2f t%.0f y%.0f h%.1f%s%s tp%u%s st%u d%.2f r%u/%u k%u |",
                           winner, (unsigned)d.confidence, (unsigned)d.window_ms, (double)d.peak_gyro,
-                          (double)d.peak_z, (double)d.peak_xy, (double)d.peak_tilt, (double)d.yaw,
-                          (unsigned)d.touch_pct, d.touched ? "T" : "", (unsigned)d.strong_ms,
+                          (double)d.peak_z, (double)d.peak_xy, (double)d.push, (double)d.peak_tilt,
+                          (double)d.yaw, (double)d.lift_cm, d.rested_before ? "R" : "", d.held_after ? "H" : "",
+                          (unsigned)d.touch_pct, d.touched ? "T" : "", (unsigned)d.strong_ms, (double)d.decay,
                           (unsigned)d.reversals, (unsigned)d.soft_reversals, (unsigned)d.taps);
     for (int i = 0; i < kLabelCount && n < static_cast<int>(sizeof(line)) - 14; ++i) {
         if (d.scores[i] >= 0.1f) {
@@ -207,11 +208,12 @@ std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
             break;
 
         case State::kActive:
-            // Hold the reaction for rt, then go back to neutral.
+            // Hold the reaction for rt; the application then puts back the
+            // face it replaced.
             if (now_ms - state_start_ms_ >= reaction_time_ms_) {
                 state_ = State::kCooldown;
                 state_start_ms_ = now_ms;
-                return "neutral";
+                reaction_ended_ = true;
             }
             break;
 
@@ -328,7 +330,7 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
     // Same features the classifier scores, peak over this frame's samples,
     // so the thresholds line up.
     const GestureThresholds th = thresholds();
-    float vertical = 0.0f, gyro = 0.0f, horizontal = 0.0f;
+    float vertical = 0.0f, gyro = 0.0f, horizontal = 0.0f, tilt = 0.0f;
     const int n = mpu_.batch_size();
     for (int i = 0; i < n; ++i) {
         const ImuSample smp = to_sample(mpu_.batch(i));
@@ -337,9 +339,9 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
         vertical = std::max(vertical, classifier_.last_vertical());
         gyro = std::max(gyro, classifier_.last_gyro());
         horizontal = std::max(horizontal, classifier_.last_horizontal());
+        // From the last resting pose, as the classifier measures it.
+        tilt = std::max(tilt, classifier_.last_tilt());
     }
-    const auto& d = mpu_.data();
-    const float tilt = std::max(std::fabs(d.pitch), std::fabs(d.roll));
 
     switch (calib_.phase) {
         case CalibrationPhase::kWait: {
@@ -348,7 +350,6 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
                 calib_.phase_start_ms = now_ms;
                 calib_.capture_ms = 0;
                 calib_.peak_value = 0.0f;
-                calib_.start_tilt = tilt;
                 ESP_LOGI("pipo_gest", "CAL: NOW CAPTURING — perform gesture %s",
                          labels_[calib_.gesture_index]);
             }
@@ -364,7 +365,7 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
                 case 0: feature = vertical;   break;
                 case 1: feature = gyro;       break;
                 case 2: feature = horizontal; break;
-                case 3: feature = tilt - calib_.start_tilt;      break;
+                case 3: feature = tilt;       break;
             }
             if (feature > calib_.peak_value) calib_.peak_value = feature;
 

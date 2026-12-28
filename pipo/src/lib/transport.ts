@@ -250,7 +250,7 @@ export class MockBleTransport implements BleTransport {
       { n: 'pat', a: 'happy' },
       { n: 'shake', a: 'angry' },
       { n: 'swipe', a: 'curious' },
-      { n: 'pickup', a: 'surprised' },
+      { n: 'pickup', a: 'awe' },
       { n: 'double', a: 'joy' },
       { n: 'knock', a: 'surprised' },
       { n: 'spin', a: 'confused' },

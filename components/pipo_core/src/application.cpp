@@ -1003,7 +1003,20 @@ void Application::tick() {
     const std::string gesture_debug = gesture_.take_debug();
     if (!gesture_debug.empty() && ble_.connected()) ble_.notify_status(gesture_debug);
     if (!gesture_cmd.empty() && !clock_.enabled() && !menu_.is_open()) {
-      commands_->handle(gesture_cmd, now_ms);
+      // Not manual: a reaction is a moment, so shuffle carries on after it.
+      const std::string before = commands_->face();
+      commands_->handle(gesture_cmd, now_ms, false);
+      reaction_face_ = commands_->face() != before ? commands_->face() : std::string();
+      face_before_reaction_ = before;
+    }
+    if (gesture_.take_reaction_end()) {
+      // Put back the face the reaction replaced, unless something else
+      // (the app, the clock, the menu) has taken over since.
+      if (!reaction_face_.empty() && commands_->face() == reaction_face_ && !clock_.enabled() &&
+          !menu_.is_open()) {
+        commands_->handle(face_before_reaction_, now_ms, false);
+      }
+      reaction_face_.clear();
     }
   }
 

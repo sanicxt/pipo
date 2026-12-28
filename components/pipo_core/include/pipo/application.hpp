@@ -70,6 +70,9 @@ private:
   bool ble_window_open_ = false;
   bool was_ble_connected_ = false;
   bool was_tilted_ = false;
+  // A gesture reaction's face, and the face it replaced (to put back).
+  std::string reaction_face_;
+  std::string face_before_reaction_;
   uint32_t ble_window_started_ms_ = 0;
   uint32_t ble_window_duration_ms_ = 60000;
   uint32_t ble_window_deadline_ms_ = 0;
