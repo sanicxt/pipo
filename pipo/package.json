@@ -1,6 +1,6 @@
 {
   "name": "pipo",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "description": "Pipo companion app (ReactLynx for Android and web)",
   "type": "module",

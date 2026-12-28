@@ -4,7 +4,7 @@ plugins {
 
 // -PversionName=1.2.3; versionCode packs it as major*1000000 + minor*10000 + patch
 // so every release tag maps to a strictly increasing code.
-val appVersionName = providers.gradleProperty("versionName").getOrElse("0.2.2")
+val appVersionName = providers.gradleProperty("versionName").getOrElse("0.3.0")
 val appVersionCode = appVersionName.substringBefore('-').split('.').let { parts ->
     val n = parts.map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)
     n[0] * 1_000_000 + n[1] * 10_000 + n[2]
