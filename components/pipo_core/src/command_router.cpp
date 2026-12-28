@@ -636,6 +636,7 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
     }
     if (cmd == "mouth") { eyes_.set_mouth_enabled(false); return "Mouth toggled"; }
     if (cmd == "mpulog") { mpu_verbose_ = !mpu_verbose_; return mpu_verbose_ ? "MPU verbose ON" : "MPU verbose OFF"; }
+    if (cmd == "mpu:") return std::string("mpu:") + gestures_.imu_power();
     if (cmd == "gdbg" || cmd == "gdbg:on" || cmd == "gdbg:off") {
         gestures_.set_debug(cmd == "gdbg" ? !gestures_.debug() : cmd == "gdbg:on");
         return gestures_.debug() ? "gdbg:on" : "gdbg:off";

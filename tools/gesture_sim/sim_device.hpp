@@ -14,6 +14,7 @@
 
 #include "pipo/gesture_classifier.hpp"
 #include "pipo/mahony_filter.hpp"
+#include "pipo/motion_gate.hpp"
 #include "sim_world.hpp"
 
 namespace sim {
@@ -133,6 +134,7 @@ class Firmware {
     pipo::GestureThresholds thresholds;
     uint32_t reaction_ms = 1500, cooldown_ms = 1500;
     bool has_imu = true;
+    bool gate = true;  // gyro off while nothing moves
     std::vector<Recognised> windows;  // every closed window, recognised or not
     std::vector<Recognised> recognised;
 
@@ -150,6 +152,15 @@ class Firmware {
             const size_t first = fifo_.size() - n;  // an overflowed FIFO keeps the newest
             for (int i = 0; i < n; ++i) {
                 pipo::ImuSample s = fifo_[first + i];
+                // The driver: the last resting reading while the gyro is off
+                // and for the 60 ms a 6050 needs to start it.
+                float* g[3] = {&s.gx, &s.gy, &s.gz};
+                const bool valid = gyro_on_ && now_ms >= gyro_ready_ms_;
+                for (int k = 0; k < 3; ++k) {
+                    if (valid) gyro_rest_[k] += 0.02f * (*g[k] - gyro_rest_[k]);
+                    else *g[k] = gyro_rest_[k];
+                }
+                gate_.sample(s.ax, s.ay, s.az);
                 s.roll = roll_;
                 s.pitch = pitch_;
                 const uint32_t at = now_ms - static_cast<uint32_t>((n - 1 - i) * 5);
@@ -157,6 +168,11 @@ class Firmware {
                 if (r.decided && !d.decided) d = r;
             }
             fifo_.clear();
+            if (gate) {
+                const bool on = gate_.update(now_ms, touch || classifier_.sampling() || !classifier_.resting());
+                if (on && !gyro_on_) gyro_ready_ms_ = now_ms + 60;
+                gyro_on_ = on;
+            }
         } else {
             d = classifier_.update(now_ms, nullptr, touch, thresholds, ready);
         }
@@ -178,9 +194,16 @@ class Firmware {
         }
     }
     bool sampling() const { return classifier_.sampling(); }
+    bool gyro_on() const { return gyro_on_; }
 
   private:
     pipo::GestureClassifier classifier_;
+    // Much shorter than on the device, so the gyro is off when a scenario
+    // starts without simulating seconds of rest.
+    pipo::MotionGate gate_{400};
+    bool gyro_on_ = true;
+    uint32_t gyro_ready_ms_ = 0;
+    float gyro_rest_[3] = {};
     std::vector<pipo::ImuSample> fifo_;
     float roll_ = 0, pitch_ = 0;
     uint32_t last_read_ms_ = 0;

@@ -141,6 +141,8 @@ void Mpu6050AhrsNg::configure() {
     }
     write_reg(0x19, static_cast<uint8_t>(1000 / kSampleHz - 1));  // SMPLRT_DIV: 1 kHz / 5
     write_reg(0x23, 0x78);  // FIFO_EN: XG, YG, ZG, ACCEL (12 bytes per sample)
+    gyro_on_ = true;
+    gyro_ready_us_ = 0;
     reset_fifo();
 }
 
@@ -158,9 +160,10 @@ int Mpu6050AhrsNg::read_fifo() {
     }
     const int count = (cnt[0] << 8) | cnt[1];
     // Too much means the loop stalled (OTA, a long BLE burst) and the FIFO
-    // may have wrapped, which also breaks the 12-byte framing. Old samples
+    // may have wrapped, which also breaks the framing. Old samples
     // are useless for gestures anyway, so start fresh.
-    if (count > kMaxBatch * 12 || count % 12 != 0) {
+    const int frame = frame_bytes();
+    if (count > kMaxBatch * frame || count % frame != 0) {
         reset_fifo();
         return -1;
     }
@@ -170,7 +173,7 @@ int Mpu6050AhrsNg::read_fifo() {
         reset_fifo();
         return -1;
     }
-    return count / 12;
+    return count / frame;
 }
 
 const char* Mpu6050AhrsNg::chip_name() const {
@@ -252,13 +255,18 @@ bool Mpu6050AhrsNg::update() {
         return false;
     }
 
+    if (gyro_ready_us_ != 0 && esp_timer_get_time() >= gyro_ready_us_) {
+        gyro_ready_us_ = 0;
+        write_reg(0x6B, 0x01);  // back to the gyro's PLL, a steadier clock
+    }
     batch_size_ = 0;
+    const int frame = frame_bytes();
     const int n = read_fifo();
     if (n > 0) {
         for (int i = 0; i < n; ++i) {
-            const uint8_t* p = fifo_buf_ + i * 12;
-            const int16_t raw[6] = {be16(p[0], p[1]), be16(p[2], p[3]),   be16(p[4], p[5]),
-                                    be16(p[6], p[7]), be16(p[8], p[9]), be16(p[10], p[11])};
+            const uint8_t* p = fifo_buf_ + i * frame;
+            int16_t raw[6] = {};
+            for (int k = 0; k < frame / 2; ++k) raw[k] = be16(p[2 * k], p[2 * k + 1]);
             process_sample(raw, static_cast<float>(kSamplePeriodMs) * 1.0e-3f);
         }
         // The Euler angles cost three soft-float trig calls; once per frame
@@ -314,9 +322,15 @@ void Mpu6050AhrsNg::process_sample(const int16_t raw[6], float dt) {
     data_.ayG = ay * kAToG;
     data_.azG = az * kAToG;
 
-    const float sgx = static_cast<float>(raw[3]) - g_off_[0];
-    const float sgy = static_cast<float>(raw[4]) - g_off_[1];
-    const float sgz = static_cast<float>(raw[5]) - g_off_[2];
+    // Off or spinning up, the gyro reads nonsense. Its last resting reading
+    // (bias included) says "not turning" in the classifier's own terms.
+    const bool gyro_valid = gyro_on_ && gyro_ready_us_ == 0;
+    float gyro[3];
+    for (int i = 0; i < 3; ++i) {
+        if (gyro_valid) gyro_rest_[i] += 0.02f * (static_cast<float>(raw[3 + i]) - gyro_rest_[i]);
+        gyro[i] = (gyro_valid ? static_cast<float>(raw[3 + i]) : gyro_rest_[i]) - g_off_[i];
+    }
+    const float sgx = gyro[0], sgy = gyro[1], sgz = gyro[2];
     const float rgx = m[0] * sgx + m[1] * sgy + m[2] * sgz;
     const float rgy = m[3] * sgx + m[4] * sgy + m[5] * sgz;
     const float rgz = m[6] * sgx + m[7] * sgy + m[8] * sgz;
@@ -417,6 +431,54 @@ bool Mpu6050AhrsNg::finish_wake() {
     configure();
     last_us_ = esp_timer_get_time();
     return true;
+}
+
+// The order matters: the gyro's PLL can't clock the chip while the gyro is
+// off or starting (Linux's inv_mpu6050 driver does the same).
+void Mpu6050AhrsNg::set_gyro(bool on) {
+    if (on == gyro_on_ || calibrating_) return;
+    if (on) {
+        write_reg(0x6C, 0x00);  // PWR_MGMT_2: all axes on
+        write_reg(0x23, 0x78);  // FIFO_EN: gyro + accel
+        gyro_ready_us_ = esp_timer_get_time() + (is_6500_family() ? 35000 : 60000);
+    } else {
+        write_reg(0x6B, 0x00);  // PWR_MGMT_1: internal clock
+        write_reg(0x6C, 0x07);  // PWR_MGMT_2: gyro axes in standby
+        write_reg(0x23, 0x08);  // FIFO_EN: accel only (6 bytes per sample)
+        gyro_ready_us_ = 0;
+    }
+    gyro_on_ = on;
+    reset_fifo();
+}
+
+void Mpu6050AhrsNg::doze() {
+    wake_started_us_ = 0;
+    write_reg(0x23, 0x00);  // nothing into the FIFO
+    write_reg(0x6A, 0x00);
+    low_power_accel_only(2);
+    doze_started_us_ = esp_timer_get_time();
+    doze_primed_ = false;
+    doze_hits_ = 0;
+}
+
+bool Mpu6050AhrsNg::doze_moved() {
+    // The first readings are still from before the switch.
+    if (esp_timer_get_time() - doze_started_us_ < 300000) return false;
+    uint8_t reg = 0x3B;
+    uint8_t raw[6] = {};
+    if (i2c_master_transmit_receive(dev_, &reg, 1, raw, sizeof(raw), 20) != ESP_OK) return false;
+    float off = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float a = static_cast<float>(be16(raw[2 * i], raw[2 * i + 1])) * kAToG;
+        if (!doze_primed_) doze_ref_[i] = a;
+        const float d = a - doze_ref_[i];
+        doze_ref_[i] += 0.02f * d;
+        off += d * d;
+    }
+    doze_primed_ = true;
+    // Several reads in a row: a hand on Pipo, not a door slamming.
+    doze_hits_ = off > 0.12f * 0.12f ? doze_hits_ + 1 : 0;
+    return doze_hits_ >= 3;
 }
 
 // Accelerometer-only duty cycling. wake_freq 0..3 picks about 1.25, 5, 20

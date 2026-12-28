@@ -878,11 +878,13 @@ void Application::tick() {
     screen_off_ = screen_off;
     display_->set_power_save(screen_off);
     if (screen_off) {
-      gesture_.set_suspended(true);  // sleeps the IMU
+      gesture_.set_suspended(true);
+      gesture_.set_doze(true);  // picking Pipo up turns the screen back on
     } else {
       clock_.invalidate();  // the clock only redraws on change
     }
   }
+  if (screen_off_ && gesture_.poll_pickup()) note_activity(now_ms);
   if (screen_off_) {
     update_power_saving(now_ms);
     frame_ms_ = kClockFrameMs;  // still polls touch every frame

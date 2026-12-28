@@ -61,7 +61,9 @@ void GestureService::set_matching_enabled(bool enabled) {
         if (enabled && !suspended_) {
             ESP_LOGI("pipo_gest", "Gestures enabled: Waking MPU");
             mpu_.wake();
+            gate_.reset(last_mpu_read_ms_);
         } else if (!enabled) {
+            dozing_ = false;
             ESP_LOGI("pipo_gest", "Gestures disabled: Sleeping MPU");
             mpu_.sleep();
         }
@@ -72,6 +74,7 @@ void GestureService::set_matching_enabled(bool enabled) {
 void GestureService::set_suspended(bool suspended) {
     if (suspended_ == suspended) return;
     suspended_ = suspended;
+    dozing_ = false;
 
     if (mpu_available_) {
         // If we are suspending, always sleep
@@ -83,9 +86,27 @@ void GestureService::set_suspended(bool suspended) {
         else if (matching_enabled_) {
             ESP_LOGI("pipo_gest", "System resumed: Waking MPU");
             mpu_.wake();
+            gate_.reset(last_mpu_read_ms_);
         }
     }
     if (suspended) reset_classifier();
+}
+
+void GestureService::set_doze(bool doze) {
+    if (doze == dozing_ || !suspended_ || !matching_enabled_ || !mpu_available_) return;
+    dozing_ = doze;
+    if (doze) mpu_.doze();
+    else mpu_.sleep();
+}
+
+bool GestureService::poll_pickup() { return dozing_ && mpu_available_ && mpu_.doze_moved(); }
+
+const char* GestureService::imu_power() const {
+    if (!mpu_available_) return "none";
+    if (calibrating()) return "full";
+    if (dozing_) return "doze";
+    if (suspended_ || !matching_enabled_) return "off";
+    return mpu_.gyro_on() ? "full" : "accel";
 }
 
 GestureThresholds GestureService::thresholds() const {
@@ -187,11 +208,13 @@ std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
         const int n = mpu_.batch_size();
         for (int i = 0; i < n; ++i) {
             const ImuSample s = to_sample(mpu_.batch(i));
+            gate_.sample(s.ax, s.ay, s.az);
             const uint32_t at = now_ms - static_cast<uint32_t>((n - 1 - i) * Mpu6050AhrsNg::kSamplePeriodMs);
             const bool armed = state_ == State::kReady && !d.decided;
             const GestureDecision r = classifier_.update(at, &s, touch_active, t, armed);
             if (r.decided && !d.decided) d = r;
         }
+        mpu_.set_gyro(gate_.update(now_ms, touch_active || classifier_.sampling() || !classifier_.resting()));
     } else {
         // Without a working IMU the classifier only sees the touch sensor,
         // so taps still make a pat.
@@ -247,7 +270,9 @@ void GestureService::start_calibration(int gesture_index, uint32_t now_ms) {
                                : current[gesture_index];
     reset_classifier();
 
+    dozing_ = false;
     if (mpu_available_) mpu_.wake();
+    gate_.reset(now_ms);
     ESP_LOGI("pipo_gest", "CAL: Starting calibration for gesture[%d] %s",
              gesture_index, labels_[gesture_index]);
 }

@@ -83,9 +83,22 @@ class Mpu6050AhrsNg {
     // returns true.
     void wake();
     bool finish_wake();
-    void low_power_accel_only(uint8_t wake_freq = 2);
+
+    // Gyro off, accelerometer still at full rate through the FIFO; both chip
+    // families do this the same way. Samples then carry the gyro's last
+    // resting reading, also while it spins up again.
+    void set_gyro(bool on);
+    bool gyro_on() const { return gyro_on_; }
+
+    // Lowest power that still notices being picked up: the accelerometer
+    // alone, about 20 times a second. Too slow for gestures. wake() ends it.
+    void doze();
+    // While dozing: true once Pipo has clearly been tilted or moved.
+    bool doze_moved();
 
   private:
+    void low_power_accel_only(uint8_t wake_freq);
+    int frame_bytes() const { return gyro_on_ ? 12 : 6; }
     esp_err_t write_reg(uint8_t reg, uint8_t value);
     bool attach(uint8_t addr, uint32_t i2c_clock_hz, uint8_t* whoami);
     void configure();
@@ -116,6 +129,13 @@ class Mpu6050AhrsNg {
     uint16_t cal_count_ = 0;
     int64_t last_us_ = 0;
     int64_t wake_started_us_ = 0;
+    bool gyro_on_ = true;
+    int64_t gyro_ready_us_ = 0;     // spinning up until then, 0 = steady
+    float gyro_rest_[3] = {};       // raw, smoothed: stands in while it is off
+    int64_t doze_started_us_ = 0;
+    bool doze_primed_ = false;
+    uint8_t doze_hits_ = 0;
+    float doze_ref_[3] = {};
     int32_t gsum_[3] = {0, 0, 0};
     int32_t asum_[3] = {0, 0, 0};
     // Rotates sensor axes so the pose seen during calibration reads as level

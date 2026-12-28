@@ -8,6 +8,7 @@
 
 #include "pipo/display_backend.hpp"
 #include "pipo/gesture_classifier.hpp"
+#include "pipo/motion_gate.hpp"
 #include "pipo/mpu6050_ahrs_ng.hpp"
 
 namespace pipo {
@@ -37,6 +38,12 @@ class GestureService {
     void set_matching_enabled(bool enabled);
     bool matching_enabled() const { return matching_enabled_; }
     void set_suspended(bool suspended);
+    // While suspended with gestures on: keep just enough of the IMU awake to
+    // notice being picked up. poll_pickup() then turns true once.
+    void set_doze(bool doze);
+    bool poll_pickup();
+    // "full", "accel" (gyro off until something moves), "doze", "off" or "none".
+    const char* imu_power() const;
     bool suspended() const { return suspended_; }
     // True while a validated gesture's expression animation is playing
     // (kActive state). Shuffle must not override it during this window.
@@ -166,6 +173,8 @@ class GestureService {
     bool dummy_enabled_ = true;
     bool matching_enabled_ = true;
     bool suspended_ = false;
+    bool dozing_ = false;
+    MotionGate gate_{};
     bool inverted_ = false;
     uint32_t reaction_time_ms_ = 1500;
     uint32_t confidence_percent_ = 70;

@@ -10,6 +10,7 @@
 //   gesture_mc                      full suite, exits 1 below the targets
 //   gesture_mc -n 20 -o pat         20 runs of the scenarios matching "pat"
 //   gesture_mc -v                   also print every miss with its scores
+//   gesture_mc --gyro-always        without the gyro power saving
 //   gesture_mc --trace pat desk 3 out.csv   dump run 3 of pat on the desk
 
 #include <cstdio>
@@ -495,10 +496,13 @@ SurfaceParams make_surface(const std::string& name, Rng& r) {
 
 std::string describe(const pipo::GestureDecision& d);
 
+bool g_gate = true;  // let the gyro sleep while nothing moves, as on the device
+
 struct TrialResult {
     std::vector<Recognised> recognised;  // after the settle time
     std::vector<Recognised> windows;     // every window closed after the settle time
     int settle_false = 0;                // recognised before the scenario began
+    bool gyro_off = false;               // the gyro was asleep when it began
 };
 
 struct TraceRow {
@@ -552,7 +556,9 @@ TrialResult run_trial(const Scenario& sc, const std::string& surface, uint32_t s
     touch.on_delay = r.u(0.01, 0.06);
     touch.off_delay = r.u(0.01, 0.06);
 
+    TrialResult res;
     Firmware fw;
+    fw.gate = g_gate;
     const uint32_t frame_ms = r.chance(0.5) ? 33 : 50;
 
     const double dt = w.surf.k > 2e4 ? 1e-4 : 2e-4;
@@ -576,6 +582,7 @@ TrialResult run_trial(const Scenario& sc, const std::string& surface, uint32_t s
             if (trace) trace->push_back({t, s, touch_out});
         }
         if (t >= next_frame) {
+            if (t <= 0) res.gyro_off = !fw.gyro_on();
             now_ms = 1000 + static_cast<uint32_t>(std::lround((t + settle) * 1000));
             float roll, pitch, yaw;
             imu.ahrs.euler(&roll, &pitch, &yaw);
@@ -590,7 +597,6 @@ TrialResult run_trial(const Scenario& sc, const std::string& surface, uint32_t s
             next_frame += (frame_ms + static_cast<uint32_t>(r.u(0, 3))) / 1000.0;
         }
     }
-    TrialResult res;
     if (std::getenv("DUMP_WINDOWS")) {
         for (const auto& win : fw.windows) {
             const auto& d = win.d;
@@ -646,10 +652,11 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[i], "-n") && i + 1 < argc) trials = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "-o") && i + 1 < argc) only = argv[++i];
         else if (!std::strcmp(argv[i], "-v")) verbose = true;
+        else if (!std::strcmp(argv[i], "--gyro-always")) g_gate = false;
         else if (!std::strcmp(argv[i], "--trace") && i + 4 < argc) {
             for (int k = 0; k < 4; ++k) trace_args[k] = argv[++i];
         } else {
-            std::fprintf(stderr, "usage: %s [-n trials] [-o name-filter] [-v] [--trace scenario surface run out.csv]\n",
+            std::fprintf(stderr, "usage: %s [-n trials] [-o name-filter] [-v] [--gyro-always] [--trace scenario surface run out.csv]\n",
                          argv[0]);
             return 2;
         }
@@ -697,7 +704,7 @@ int main(int argc, char** argv) {
         return kCols - 1;
     };
 
-    int scored = 0, correct = 0, extra = 0, settle_false = 0;
+    int scored = 0, correct = 0, extra = 0, settle_false = 0, runs = 0, asleep = 0;
     int fp_runs = 0, fp_total = 0;  // runs that should recognise nothing
     std::map<std::string, std::pair<int, int>> per_gesture;  // wanted gesture -> (correct, runs)
     std::printf("%-24s %-5s %5s  ", "scenario", "where", "ok");
@@ -724,6 +731,8 @@ int main(int argc, char** argv) {
                 const Scenario sc = lib[i](r, surface);
                 const TrialResult res = run_trial(sc, surface, seed, nullptr, r);
                 settle_false += res.settle_false;
+                ++runs;
+                asleep += res.gyro_off;
                 const GestureKind first = res.recognised.empty() ? GestureKind::kNone : res.recognised.front().kind;
                 ++counts[col_of(first)];
                 if (res.recognised.size() > 1) ++n_extra;
@@ -783,6 +792,7 @@ int main(int argc, char** argv) {
     }
     std::printf("\noverall %.1f%% of %d scored runs, %d with a second recognition, %d false during settling\n",
                 scored ? 100.0 * correct / scored : 0.0, scored, extra, settle_false);
+    std::printf("gyro asleep at the start of %d of %d runs\n", asleep, runs);
     std::printf("false recognitions where nothing should happen: %d of %d runs\n", fp_total, fp_runs);
 
     // Targets for the full suite; a filtered run is for looking, not judging.
