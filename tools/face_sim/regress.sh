@@ -14,6 +14,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$ROOT/tools/face_sim/out
 SIM=$ROOT/build/face_sim/face_sim
 PY=${PYTHON:-$ROOT/.venv/bin/python3}
+[ -x "$PY" ] || PY=python3  # needs Pillow
 mode=${1:-check}
 
 cmake -S "$ROOT/tools/face_sim" -B "$ROOT/build/face_sim" >/dev/null
@@ -52,7 +53,8 @@ while read -r name scenario depth style edges; do
   "$SIM" "$scenario" "$dir/$name.bin" "$depth" "$style" "$edges" >/dev/null
   if [ "$mode" = check ]; then
     if [ ! -f "$OUT/baseline/$name.bin" ]; then
-      printf '%-12s no baseline\n' "$name"
+      printf '%-12s no baseline (check out a known-good commit and run "save")\n' "$name"
+      fail=1
       continue
     fi
     printf '%-12s ' "$name"
@@ -64,7 +66,7 @@ done <<< "$CASES"
 if [ "$mode" = save ]; then
   echo "baseline saved to $dir"
 elif [ $fail -ne 0 ]; then
-  echo "some cases differ (see $dir/*_diff.png)"
+  echo "some cases differ or have no baseline (see $dir/*_diff.png)"
   exit 1
 else
   echo "all cases match the baseline"

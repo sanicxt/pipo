@@ -31,3 +31,6 @@ __pycache__/
 
 # Firmware images (OTA builds etc.); never commit them.
 *.bin
+
+# Private notes
+components/pipo_core/src/tt.txt
