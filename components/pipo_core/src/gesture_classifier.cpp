@@ -7,69 +7,188 @@ namespace pipo {
 
 namespace {
 
-// Below these the bot counts as resting; a window closes once everything
-// has stayed under them for kQuietMs.
+constexpr float kDegToRad = 0.017453292f;
+constexpr float kG = 9.80665f;
+// A gyro reads ~0.1 dps of noise on a desk; a hand trembles at 2-10 dps.
+// Smoothed rotation below this counts as still.
+constexpr float kStillDps = 1.0f;
+constexpr float kMotionTauS = 0.08f;
+constexpr uint32_t kRestMs = 300;  // still this long: resting on something
+// After resting, motion within this long can still be a pickup; after that
+// Pipo has been in a hand for a while and a pickup is no longer news.
+constexpr uint32_t kFreshMs = 3000;
+// A window closes once everything stayed under these for kQuietMs.
 constexpr float kQuietGyroDps = 30.0f;
 constexpr float kQuietG = 0.08f;
-// |a| - 1g beyond this is a push (lift) or a drop.
-constexpr float kLiftG = 0.10f;
-constexpr uint32_t kDropMs = 60;
-// A push this soon after a drop is Pipo being set down, not lifted.
-constexpr uint32_t kDropWindowMs = 600;
-// Time constants of the gravity estimate (fast: strips gravity from jolts
-// while tilting) and the resting tilt (slow: the pose Pipo sits in).
-constexpr float kGravityTauMs = 150.0f;
-constexpr float kRestTauMs = 600.0f;
 constexpr float kMaxScore = 4.0f;
-// |a| below this is free fall (a toss or a drop).
-constexpr float kFreeFallG = 0.35f;
-// A slow spin turns well under the shake trigger.
-constexpr float kSpinTriggerDps = 60.0f;
-// Soft reversals (turns changing direction above this, softer than a
-// shake) only feed the gdbg readout now that rock is retired.
-constexpr float kRockDps = 30.0f;
+// Shakes are told from ringing by rhythm: a hand swings at 2-8 Hz, so its
+// direction changes are >= 55 ms apart, and it keeps going for a while.
+constexpr float kSwingLpHz = 10.0f;
+constexpr uint32_t kSwingGapMs = 55;
+constexpr uint32_t kShakeSpanMs = 250;
 // Share of the window the sensor must be held for a hug.
 constexpr float kHeldShare = 0.6f;
+// A knock is this share of the pat threshold, gravity removed.
+constexpr float kKnockShare = 0.5f;
+// A swipe's low-passed push is this share of the swipe threshold, which
+// stays in the units of a raw sideways jolt for the app and calibration.
+constexpr float kPushShare = 0.6f;
+constexpr uint32_t kDecayAfterMs = 150;
+constexpr float kTapScore = 1.5f;
+constexpr uint32_t kStruckMs = 60;
 
-float abs_tilt(const ImuSample& s) { return std::max(std::fabs(s.pitch), std::fabs(s.roll)); }
-
-// Shaking is back-and-forth; a single swing (lifting, a nudge) is not.
-float shake_factor(int reversals) {
-    if (reversals >= 4) return 1.0f;
-    if (reversals == 3) return 0.85f;
-    if (reversals == 2) return 0.6f;
-    return 0.35f;
+inline float dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+inline void normalize3(float* v) {
+    const float n = std::sqrt(dot3(v, v));
+    if (n > 1e-6f) {
+        v[0] /= n;
+        v[1] /= n;
+        v[2] /= n;
+    }
 }
+inline float angle_deg(float cos_v) { return std::acos(std::clamp(cos_v, -1.0f, 1.0f)) / kDegToRad; }
 
 }  // namespace
 
 void GestureClassifier::reset() {
     sampling_ = false;
+    confirming_ = false;
     // The IMU may have slept; take fresh baselines from the next sample.
     have_baseline_ = false;
     last_ms_ = 0;
-    drop_run_ms_ = last_drop_ms_ = 0;
+    still_ms_ = 0;
+    resting_ = false;
+    fresh_ = false;
+    upright_ms_ = 0;
+    vel_ = height_ = 0.0f;
+    motion_ = 0.0f;
+}
+
+// Upside down now, and upright not long ago: a flip can take longer than
+// one window.
+bool GestureClassifier::is_flipped(uint32_t now_ms) const {
+    return up_[2] < -0.5f && upright_ms_ != 0 && now_ms - upright_ms_ < kFlipMs;
+}
+
+float GestureClassifier::last_tilt() const { return angle_deg(dot3(up_, rest_up_)); }
+
+float GestureClassifier::last_horizontal() const {
+    return std::sqrt(lp_[0] * lp_[0] + lp_[1] * lp_[1]) / kPushShare;
+}
+
+void GestureClassifier::track(const ImuSample& s, uint32_t now_ms, float dt) {
+    const float a[3] = {s.ax, s.ay, s.az};
+    const float an = std::max(std::sqrt(dot3(a, a)), 1e-3f);
+    if (!have_baseline_) {
+        for (int i = 0; i < 3; ++i) up_[i] = rest_up_[i] = an > 0.5f ? a[i] / an : (i == 2 ? 1.0f : 0.0f);
+        g0_ = an > 0.5f ? an : 1.0f;
+        motion_ = 0.0f;
+        still_ms_ = 0;
+        have_baseline_ = true;
+    }
+    const float w[3] = {s.gx - bias_[0], s.gy - bias_[1], s.gz - bias_[2]};
+    gyro_ = std::sqrt(dot3(w, w));
+
+    // Up is fixed in the world, so in the sensor frame it turns against the
+    // rotation: du = -w x u.
+    {
+        const float k = kDegToRad * dt;
+        const float wx = w[0] * k, wy = w[1] * k, wz = w[2] * k;
+        const float u0 = up_[0], u1 = up_[1], u2 = up_[2];
+        up_[0] = u0 - (wy * u2 - wz * u1);
+        up_[1] = u1 - (wz * u0 - wx * u2);
+        up_[2] = u2 - (wx * u1 - wy * u0);
+        normalize3(up_);
+    }
+
+    // Capped, so stillness is seen soon after a fast turn ends rather than
+    // once a huge square has decayed.
+    motion_ += dt / (dt + kMotionTauS) * (std::min(gyro_ * gyro_, 100.0f) - motion_);
+
+    const float lin[3] = {a[0] - up_[0] * g0_, a[1] - up_[1] * g0_, a[2] - up_[2] * g0_};
+    vert_ = dot3(lin, up_);
+    const float h[3] = {lin[0] - vert_ * up_[0], lin[1] - vert_ * up_[1], lin[2] - vert_ * up_[2]};
+    horiz_ = std::sqrt(dot3(h, h));
+    lin_ = std::sqrt(dot3(lin, lin));
+
+    const bool still = motion_ < kStillDps * kStillDps && lin_ < 0.1f;
+    const uint32_t dt_ms = static_cast<uint32_t>(dt * 1000.0f + 0.5f);
+    still_ms_ = still ? still_ms_ + dt_ms : 0;
+    const bool was_resting = resting_;
+    resting_ = still_ms_ >= kRestMs;
+    if (resting_) fresh_ = true;
+    if (was_resting && !resting_) {
+        rest_end_ms_ = now_ms;
+        // Stillness is only seen to end a little late: replay the lift's
+        // first push from the last ~150 ms.
+        vel_ = height_ = 0.0f;
+        for (int i = 0; i < kHist; ++i) {
+            vel_ += vert_hist_[(hist_pos_ + i) % kHist] * kG * dt;
+            height_ += vel_ * dt;
+        }
+    }
+    if (fresh_ && !resting_ && now_ms - rest_end_ms_ > kFreshMs) fresh_ = false;
+    if (up_[2] > 0.5f) upright_ms_ = now_ms;
+
+    if (resting_) {
+        // At rest the accelerometer is the truth: track it closely, learn
+        // what 1 g reads, and what the gyro reads when nothing turns.
+        const float k = dt / (dt + 0.2f);
+        for (int i = 0; i < 3; ++i) up_[i] += k * (a[i] / an - up_[i]);
+        normalize3(up_);
+        // Per-axis scale errors make 1 g read differently in each pose, so
+        // relearn it quickly at every rest: a few mg of error integrate to
+        // centimetres of false lift.
+        g0_ += dt / (dt + 0.3f) * (an - g0_);
+        for (int i = 0; i < 3; ++i) rest_up_[i] = up_[i];
+        if (still_ms_ > 1000) {
+            const float kb = dt / (dt + 4.0f);
+            bias_[0] += kb * (s.gx - bias_[0]);
+            bias_[1] += kb * (s.gy - bias_[1]);
+            bias_[2] += kb * (s.gz - bias_[2]);
+        }
+        vel_ = height_ = 0.0f;
+    } else {
+        // Moving: lean on the gyro. Nudge towards the accelerometer only
+        // when it reads ~1 g (no push to mistake for gravity).
+        if (std::fabs(an - g0_) < 0.05f && gyro_ < 60.0f) {
+            const float k = dt / (dt + 3.0f);
+            for (int i = 0; i < 3; ++i) up_[i] += k * (a[i] / an - up_[i]);
+            normalize3(up_);
+        }
+        // Height since resting, leaking so sensor errors cannot pile up.
+        vel_ += vert_ * kG * dt;
+        vel_ -= vel_ * dt / 1.5f;
+        height_ += vel_ * dt;
+        height_ -= height_ * dt / 4.0f;
+    }
+    vert_hist_[hist_pos_] = vert_;
+    hist_pos_ = static_cast<uint8_t>((hist_pos_ + 1) % kHist);
+
+    const float klp = dt / (dt + 1.0f / (6.2831853f * kSwingLpHz));
+    const float swing[5] = {lin[0], lin[1], w[0], w[1], w[2]};
+    for (int i = 0; i < 5; ++i) lp_[i] += klp * (swing[i] - lp_[i]);
 }
 
 void GestureClassifier::open_window(uint32_t now_ms, bool touch) {
     sampling_ = true;
     start_ms_ = now_ms;
     last_activity_ms_ = now_ms;
-    ref_tilt_ = rest_tilt_;  // resting tilt, from before the motion started
-    peak_gyro_ = peak_z_ = peak_xy_ = peak_tilt_ = 0.0f;
-    lift_run_ms_ = lift_ms_ = 0;
+    peak_gyro_ = peak_vert_ = peak_horiz_ = peak_push_ = peak_lin_ = late_lin_ = 0.0f;
+    peak_ms_ = now_ms;
     strong_ms_ = 0;
-    dropped_first_ = false;
-    free_fall_run_ms_ = 0;
-    free_fall_ = false;
+    max_height_ = std::max(0.0f, height_);
+    max_vel_ = std::max(0.0f, vel_);
+    min_tilt_cos_ = end_tilt_cos_ = dot3(up_, rest_up_);
+    flipped_ = false;
+    rested_before_ = fresh_;
+    struck_at_rest_ = jolted_ = false;
     yaw_deg_ = 0.0f;
-    started_upside_down_ = grav_[2] < -0.5f;
     samples_ = touch_samples_ = 0;
     taps_ = 0;
     touched_ = touch;
-    for (auto& r : rev_g_) r = Reversals{};
-    for (auto& r : rev_a_) r = Reversals{};
-    for (auto& r : rev_soft_) r = Reversals{};
+    for (auto& r : rev_) r = Reversals{};
+    for (auto& r : rev_any_) r = Reversals{};
 }
 
 GestureDecision GestureClassifier::update(uint32_t now_ms, const ImuSample* imu, bool touch,
@@ -77,7 +196,9 @@ GestureDecision GestureClassifier::update(uint32_t now_ms, const ImuSample* imu,
     // Batched IMU samples are back-dated from the frame time, so two batches
     // can overlap by a millisecond or two; never let dt go negative.
     const int32_t since = static_cast<int32_t>(now_ms - last_ms_);
-    const uint32_t dt = last_ms_ == 0 ? 5U : static_cast<uint32_t>(std::clamp<int32_t>(since, 1, 200));
+    const uint32_t dt_ms = last_ms_ == 0 ? 5U : static_cast<uint32_t>(std::clamp<int32_t>(since, 1, 200));
+    const float dt = static_cast<float>(dt_ms) * 0.001f;
+    if (last_ms_ != 0 && since < 0) now_ms = last_ms_;  // elapsed times below are unsigned
     last_ms_ = now_ms;
 
     const bool rising = touch && !was_touch_;
@@ -86,49 +207,34 @@ GestureDecision GestureClassifier::update(uint32_t now_ms, const ImuSample* imu,
     const bool tap = falling && now_ms - press_ms_ <= kTapMaxMs;
     was_touch_ = touch;
 
-    float norm_dev = 0.0f;
-    float tilt = 0.0f;
-    gyro_ = lin_z_ = lin_xy_ = 0.0f;
-    float lin_x = 0.0f, lin_y = 0.0f;
-    if (imu != nullptr) {
-        const float a[3] = {imu->ax, imu->ay, imu->az};
-        if (!have_baseline_) {
-            std::copy(a, a + 3, grav_);
-            rest_tilt_ = abs_tilt(*imu);
-            have_baseline_ = true;
-        }
-        lin_x = a[0] - grav_[0];
-        lin_y = a[1] - grav_[1];
-        const float lz = a[2] - grav_[2];
-        const float k = static_cast<float>(dt) / (static_cast<float>(dt) + kGravityTauMs);
-        for (int i = 0; i < 3; ++i) grav_[i] += k * (a[i] - grav_[i]);
+    if (imu != nullptr) track(*imu, now_ms, dt);
+    const float knock_g = kKnockShare * t.pat_g;
 
-        gyro_ = std::sqrt(imu->gx * imu->gx + imu->gy * imu->gy + imu->gz * imu->gz);
-        lin_z_ = std::fabs(lz);
-        lin_xy_ = std::sqrt(lin_x * lin_x + lin_y * lin_y);
-        // |a| ignores orientation, so a lift reads the same at any tilt.
-        norm_dev = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) - 1.0f;
-        tilt = abs_tilt(*imu);
-
-        // Tracked outside windows too: lowering Pipo starts gently, and the
-        // window may only open on the push that stops it.
-        if (norm_dev < -kLiftG) {
-            drop_run_ms_ += dt;
-            if (drop_run_ms_ >= kDropMs) last_drop_ms_ = now_ms;
-        } else {
-            drop_run_ms_ = 0;
+    if (confirming_) {
+        // Held after a lift or tilt is a pickup; resting again is not, nor
+        // is a rocking that dies down. A slow flip may only finish now.
+        max_height_ = std::max(max_height_, height_);
+        max_vel_ = std::max(max_vel_, vel_);
+        flipped_ = imu != nullptr && is_flipped(now_ms);
+        ++confirm_samples_;
+        if (motion_ >= kStillDps * kStillDps) ++confirm_moving_;
+        if (resting_ || flipped_ || now_ms - end_ms_ >= kConfirmMs) {
+            confirming_ = false;
+            const bool held = !resting_ && confirm_moving_ * 5 >= confirm_samples_ * 4;
+            GestureDecision d = decide(t, imu != nullptr, held ? 1 : 2);
+            if (d.kind == GestureKind::kPickup || d.kind == GestureKind::kHug || d.kind == GestureKind::kFlip) {
+                fresh_ = false;
+            }
+            return d;
         }
+        return {};
     }
 
     if (!sampling_) {
-        if (imu != nullptr) {
-            const float k = static_cast<float>(dt) / (static_cast<float>(dt) + kRestTauMs);
-            rest_tilt_ += k * (tilt - rest_tilt_);
-        }
         if (!armed) return {};
-        const bool trigger = rising || gyro_ > std::min(0.5f * t.shake_dps, kSpinTriggerDps) || lin_z_ > 0.6f * t.pat_g ||
-                             lin_xy_ > 0.6f * t.swipe_g || tilt - rest_tilt_ > 0.4f * t.pickup_deg ||
-                             std::fabs(norm_dev) > 1.5f * kLiftG;
+        const bool trigger = rising || gyro_ > std::min(0.5f * t.shake_dps, 60.0f) || lin_ > 0.7f * knock_g ||
+                             (fresh_ && height_ > 0.015f) ||
+                             (fresh_ && !resting_ && dot3(up_, rest_up_) < std::cos(0.4f * t.pickup_deg * kDegToRad));
         if (!trigger) return {};
         open_window(now_ms, touch);
     }
@@ -139,54 +245,45 @@ GestureDecision GestureClassifier::update(uint32_t now_ms, const ImuSample* imu,
         touched_ = true;
     }
     if (tap) ++taps_;
-    peak_gyro_ = std::max(peak_gyro_, gyro_);
-    peak_z_ = std::max(peak_z_, lin_z_);
-    peak_xy_ = std::max(peak_xy_, lin_xy_);
     if (imu != nullptr) {
-        // Only tilting away from rest counts, so setting Pipo back down
-        // does not read as a pickup.
-        peak_tilt_ = std::max(peak_tilt_, tilt - ref_tilt_);
-
-        // A lift pushes up first (|a| > 1g) and then slows down; lowering
-        // does the opposite, so a recent drop rules the lift out.
-        if (norm_dev > kLiftG) {
-            lift_run_ms_ += dt;
-            if (lift_ms_ < kLiftMs && lift_run_ms_ >= kLiftMs && last_drop_ms_ != 0 &&
-                now_ms - last_drop_ms_ < kDropWindowMs) {
-                dropped_first_ = true;
-            }
-            lift_ms_ = std::max(lift_ms_, lift_run_ms_);
-        } else {
-            lift_run_ms_ = 0;
+        peak_gyro_ = std::max(peak_gyro_, gyro_);
+        peak_vert_ = std::max(peak_vert_, std::fabs(vert_));
+        peak_horiz_ = std::max(peak_horiz_, horiz_);
+        // Low-passed, so a tap's few-ms jolt counts for little and a
+        // finger dragging Pipo along counts in full.
+        peak_push_ = std::max(peak_push_, std::sqrt(lp_[0] * lp_[0] + lp_[1] * lp_[1]));
+        if (lin_ > peak_lin_) {
+            peak_lin_ = lin_;
+            peak_ms_ = now_ms;
+            late_lin_ = 0.0f;
+        } else if (now_ms - peak_ms_ >= kDecayAfterMs) {
+            late_lin_ = std::max(late_lin_, lin_);
         }
-
-        if (std::max(lin_z_, lin_xy_) > 0.5f * t.pat_g) strong_ms_ += dt;
-
-        if (norm_dev < kFreeFallG - 1.0f) {
-            free_fall_run_ms_ += dt;
-            if (free_fall_run_ms_ >= kFreeFallMs) free_fall_ = true;
-        } else {
-            free_fall_run_ms_ = 0;
+        if (lin_ > 0.5f * knock_g && !jolted_) {
+            // A knock strikes a Pipo at rest out of the blue; a hand that
+            // grabs it first ends the rest (it trembles) before it pushes.
+            jolted_ = true;
+            struck_at_rest_ = resting_ || now_ms - rest_end_ms_ < kStruckMs;
         }
-        yaw_deg_ += imu->gz * static_cast<float>(dt) * 0.001f;
+        if (lin_ > 0.5f * knock_g && lin_ >= 0.5f * peak_lin_) strong_ms_ += dt_ms;
+        max_height_ = std::max(max_height_, height_);
+        max_vel_ = std::max(max_vel_, vel_);
+        min_tilt_cos_ = std::min(min_tilt_cos_, dot3(up_, rest_up_));
+        yaw_deg_ += (imu->gz - bias_[2]) * dt;
 
         const float hg = 0.4f * t.shake_dps;
-        rev_g_[0].feed(imu->gx, hg);
-        rev_g_[1].feed(imu->gy, hg);
-        rev_g_[2].feed(imu->gz, hg);
-        rev_soft_[0].feed(imu->gx, kRockDps);
-        rev_soft_[1].feed(imu->gy, kRockDps);
-        rev_soft_[2].feed(imu->gz, kRockDps);
-        const float ha = std::max(0.2f, 0.5f * t.swipe_g);
-        rev_a_[0].feed(lin_x, ha);
-        rev_a_[1].feed(lin_y, ha);
+        const float ha = 0.5f * t.swipe_g;
+        for (int i = 0; i < 5; ++i) {
+            const float h = i < 2 ? ha : hg;
+            rev_[i].feed(lp_[i], h, now_ms, kSwingGapMs);
+            rev_any_[i].feed(lp_[i], h, now_ms, 0);
+        }
     }
 
     // A press counts as activity while it can still be a tap; a longer hold
     // only keeps the window open if Pipo moves.
     const bool tapping = touch && now_ms - press_ms_ <= kTapMaxMs;
-    const bool active = tapping || falling || gyro_ > kQuietGyroDps || lin_z_ > kQuietG || lin_xy_ > kQuietG ||
-                        std::fabs(norm_dev) > kQuietG;
+    const bool active = tapping || falling || gyro_ > kQuietGyroDps || lin_ > kQuietG;
     if (active) last_activity_ms_ = now_ms;
 
     const uint32_t elapsed = now_ms - start_ms_;
@@ -199,41 +296,61 @@ GestureDecision GestureClassifier::update(uint32_t now_ms, const ImuSample* imu,
     if ((elapsed >= kMinWindowMs && now_ms - last_activity_ms_ >= quiet_needed) || elapsed >= kMaxWindowMs ||
         held_long) {
         sampling_ = false;
-        if (imu != nullptr) rest_tilt_ = tilt;  // the new resting pose
-        return decide(t, imu != nullptr);
+        end_ms_ = now_ms;
+        end_tilt_cos_ = dot3(up_, rest_up_);
+        flipped_ = imu != nullptr && is_flipped(now_ms);
+        // Lifted or tilted off a rest: whether it was picked up shows once
+        // the motion is over (held, or put back down).
+        const float evidence = std::max(max_height_ * 100.0f / kLiftCm, angle_deg(min_tilt_cos_) / t.pickup_deg);
+        if (imu != nullptr && rested_before_ && !flipped_ && evidence >= 0.6f && !held_long && taps_ == 0) {
+            confirming_ = true;
+            confirm_samples_ = confirm_moving_ = 0;
+            return {};
+        }
+        GestureDecision d = decide(t, imu != nullptr, resting_ ? 2 : 0);
+        if (d.kind == GestureKind::kFlip) fresh_ = false;
+        return d;
     }
     return {};
 }
 
-GestureDecision GestureClassifier::decide(const GestureThresholds& t, bool has_imu) const {
+GestureDecision GestureClassifier::decide(const GestureThresholds& t, bool has_imu, int support) const {
     GestureDecision d;
     d.decided = true;
 
     int rev = 0;
-    for (const auto& r : rev_g_) rev = std::max<int>(rev, r.count);
-    for (const auto& r : rev_a_) rev = std::max<int>(rev, r.count);
+    uint32_t span = 0;
+    for (const auto& r : rev_) {
+        if (r.count > rev || (r.count == rev && r.span() > span)) {
+            rev = r.count;
+            span = r.span();
+        }
+    }
+    int soft = 0;
+    for (const auto& r : rev_any_) soft = std::max<int>(soft, r.count);
+    const bool sustained = span >= kShakeSpanMs;
     d.taps = taps_;
     d.reversals = static_cast<uint8_t>(std::min(rev, 255));
-    {
-        int soft = 0;
-        for (const auto& r : rev_soft_) soft = std::max<int>(soft, r.count);
-        d.soft_reversals = static_cast<uint8_t>(std::min(soft, 255));
-    }
-    d.window_ms = static_cast<uint16_t>(std::min<uint32_t>(last_ms_ - start_ms_, 65535));
+    d.soft_reversals = static_cast<uint8_t>(std::min(soft, 255));
+    d.window_ms = static_cast<uint16_t>(std::min<uint32_t>(end_ms_ - start_ms_, 65535));
     d.strong_ms = static_cast<uint16_t>(std::min<uint32_t>(strong_ms_, 65535));
     d.touch_pct = static_cast<uint8_t>(samples_ > 0 ? (100U * touch_samples_) / samples_ : 0);
     d.touched = touched_;
+    d.rested_before = rested_before_;
+    d.held_after = support == 1;
     d.peak_gyro = peak_gyro_;
-    d.peak_z = peak_z_;
-    d.peak_xy = peak_xy_;
-    d.peak_tilt = peak_tilt_;
+    d.peak_z = peak_vert_;
+    d.peak_xy = peak_horiz_;
+    d.peak_tilt = angle_deg(min_tilt_cos_);
     d.yaw = yaw_deg_;
+    d.lift_cm = max_height_ * 100.0f;
+    d.push = peak_push_;
+    d.peak_lin = peak_lin_;
+    d.decay = peak_lin_ > 0.0f ? late_lin_ / peak_lin_ : 0.0f;
 
-    // Free fall and turning upside down cannot happen by accident, and they
-    // also look like a big pickup or a shake, so they win outright.
-    // Toss (free fall) is retired: it fired on ordinary handling.
-    const bool flipped = !started_upside_down_ && grav_[2] < -0.5f;
-    if (has_imu && flipped) {
+    // Turning upside down cannot happen by accident and looks like a big
+    // pickup or shake on the way, so it wins outright.
+    if (has_imu && flipped_) {
         d.kind = GestureKind::kFlip;
         d.confidence = 100;
         d.scores[static_cast<int>(d.kind)] = kMaxScore;
@@ -243,6 +360,8 @@ GestureDecision GestureClassifier::decide(const GestureThresholds& t, bool has_i
     const float touch_ratio = samples_ > 0 ? static_cast<float>(touch_samples_) / samples_ : 0.0f;
     const bool touch_ok = taps_ > 0 || (touched_ && touch_ratio >= t.touch_ratio);
     const uint8_t min_taps = std::max<uint8_t>(1, t.min_taps);
+    const bool held_head = touched_ && touch_ratio >= kHeldShare;
+    const float knock_g = kKnockShare * t.pat_g;
 
     float s[kGestureCount] = {};
     auto& pat = s[static_cast<int>(GestureKind::kPat)];
@@ -252,35 +371,53 @@ GestureDecision GestureClassifier::decide(const GestureThresholds& t, bool has_i
     auto& double_tap = s[static_cast<int>(GestureKind::kDoubleTap)];
     auto& knock = s[static_cast<int>(GestureKind::kKnock)];
     auto& hug = s[static_cast<int>(GestureKind::kHug)];
-    const bool held = touched_ && touch_ratio >= kHeldShare;
     if (has_imu) {
-        shake = std::max(peak_gyro_ / t.shake_dps, peak_xy_ / (2.0f * t.swipe_g)) * shake_factor(rev);
-        if (touch_ok) swipe = peak_xy_ / t.swipe_g * (rev >= 4 ? 0.5f : 1.0f);
-        const float lift = (!dropped_first_ && lift_ms_ >= kLiftMs) ? 1.2f : 0.0f;
-        pickup = std::max(peak_tilt_ / t.pickup_deg, lift) * (rev >= 4 ? 0.6f : 1.0f);
-        // A lift is a long push, not the short jolt of a pat.
-        if (touch_ok && lift_ms_ < kLiftMs) pat = peak_z_ / t.pat_g;
-        // Spin and rock are retired (unreliable on real hardware); their
-        // GestureKind values stay reserved. Lifted while the head is held
-        // is a hug.
-        if (held && pickup >= 1.0f) {
-            hug = pickup * 1.1f;
-            pickup = 0.0f;
+        const float lift = max_height_ * 100.0f / kLiftCm;
+        // Back and forth, kept up: a hand. A single swing (a lift, a nudge)
+        // or a surface ringing down is not a shake.
+        float rhythm = 0.2f;
+        if (rev >= 4 && sustained) rhythm = 1.0f;
+        else if (rev >= 3 && sustained) rhythm = 0.85f;
+        else if (rev >= 2) rhythm = 0.4f;
+        shake = std::max(peak_gyro_ / t.shake_dps, peak_horiz_ / (2.0f * t.swipe_g)) * rhythm;
+        // One finger dragging across: a single contact, pushing Pipo along,
+        // more sideways than down (a tap mostly pushes down).
+        if (touch_ok && taps_ <= 1 && lift < 0.5f) {
+            swipe = peak_push_ / (kPushShare * t.swipe_g);
+            if (peak_horiz_ < 0.6f * peak_vert_) swipe *= 0.5f;
+            if (rev >= 3 && sustained) swipe *= 0.5f;
         }
-        // A knock is one sharp jolt nobody is touching for. Only the strong
-        // part is timed: the gravity filter rings on after any jolt.
-        if (!touched_ && strong_ms_ <= kKnockMs && rev <= 2) {
-            knock = std::max(peak_z_, peak_xy_) / t.pat_g;
+        if (rested_before_ && support == 1 && taps_ == 0) {
+            // Held now: how far it rose, or how far it stays tilted.
+            const float tilt = angle_deg(dot3(up_, rest_up_)) / t.pickup_deg;
+            pickup = std::max(lift, tilt) * (rev >= 3 && sustained ? 0.6f : 1.0f);
+            if (held_head && pickup >= 1.0f) {
+                hug = pickup * 1.1f;
+                pickup = 0.0f;
+            }
+        }
+        // A press without a clean tap (held a little long) still pats if it
+        // jolts; taps are scored below.
+        if (touch_ok && taps_ == 0 && lift < 0.5f) pat = peak_vert_ / t.pat_g;
+        // A knock is one sharp jolt to a resting Pipo that nobody touches;
+        // whatever rings on afterwards dies away. A hand sliding Pipo along
+        // pushes for a while and keeps it moving.
+        const bool slid = d.decay >= 0.5f && strong_ms_ >= 60;
+        if (!touched_ && struck_at_rest_ && lift < 0.4f && !(rev >= 3 && sustained) && d.decay < 0.6f && !slid) {
+            knock = std::min(peak_lin_ / knock_g, kMaxScore);
+            if (strong_ms_ > kKnockMs) knock *= 0.6f;
         }
     }
     // Plain taps on the sensor, unless the body moved enough to be one of
-    // the motion gestures.
+    // the motion gestures. (Several taps already rule out a swipe.)
     const bool moved = shake >= 1.0f || swipe >= 1.0f || pickup >= 1.0f || hug >= 1.0f;
+    // A tap is a clear event, so it beats motion that stayed under its own
+    // threshold.
     if (!moved && taps_ > min_taps) {
-        double_tap = std::max(1.0f, pat);  // a firm double tap is still a double tap
+        double_tap = kTapScore;
         pat = 0.0f;
     } else if (!moved && taps_ >= min_taps) {
-        pat = std::max(pat, 1.0f);
+        pat = kTapScore;
     }
 
     int win = 0;

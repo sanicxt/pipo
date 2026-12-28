@@ -61,7 +61,10 @@ bool U8g2DisplayBackend::init(const DisplayPanel& config) {
     u8g2_InitDisplay(handle_);
 
     // Probe after bus init to confirm display is alive.
-    if (ctx.bus_handle != nullptr) {
+    if (ctx.bus_handle == nullptr) {
+        ESP_LOGW(kTag, "I2C bus could not be created");
+        return false;
+    } else {
         esp_err_t probe_err = i2c_master_probe(
             static_cast<i2c_master_bus_handle_t>(ctx.bus_handle),
             config.i2c_address, 50);

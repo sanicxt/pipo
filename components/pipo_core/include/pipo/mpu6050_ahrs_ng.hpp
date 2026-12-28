@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "driver/i2c_master.h"
+#include "pipo/mahony_filter.hpp"
 
 namespace pipo {
 
@@ -73,15 +74,31 @@ class Mpu6050AhrsNg {
     const char* chip_name() const;
     uint8_t address() const { return addr_; }
 
-    void set_filter_gains(float kp, float ki) { kp_ = kp; ki_ = ki; }
+    void set_filter_gains(float kp, float ki) { ahrs_.kp = kp; ahrs_.ki = ki; }
     void set_accel_cal(float off_x, float off_y, float off_z, float sc_x, float sc_y, float sc_z);
     void set_gyro_offsets(float off_x, float off_y, float off_z);
 
     void sleep();
+    // The chip needs 100 ms after wake(); don't read it until finish_wake()
+    // returns true.
     void wake();
-    void low_power_accel_only(uint8_t wake_freq = 2);
+    bool finish_wake();
+
+    // Gyro off, accelerometer still at full rate through the FIFO; both chip
+    // families do this the same way. Samples then carry the gyro's last
+    // resting reading, also while it spins up again.
+    void set_gyro(bool on);
+    bool gyro_on() const { return gyro_on_; }
+
+    // Lowest power that still notices being picked up: the accelerometer
+    // alone, about 20 times a second. Too slow for gestures. wake() ends it.
+    void doze();
+    // While dozing: true once Pipo has clearly been tilted or moved.
+    bool doze_moved();
 
   private:
+    void low_power_accel_only(uint8_t wake_freq);
+    int frame_bytes() const { return gyro_on_ ? 12 : 6; }
     esp_err_t write_reg(uint8_t reg, uint8_t value);
     bool attach(uint8_t addr, uint32_t i2c_clock_hz, uint8_t* whoami);
     void configure();
@@ -95,7 +112,6 @@ class Mpu6050AhrsNg {
     int read_fifo();
     void reset_fifo();
     void process_sample(const int16_t raw[6], float dt);
-    void mahony_update(float ax, float ay, float az, float gx, float gy, float gz, float dt);
     void compute_euler();
 
     uint8_t addr_ = 0x68;
@@ -112,6 +128,14 @@ class Mpu6050AhrsNg {
     ImuChip chip_ = ImuChip::kUnknown;
     uint16_t cal_count_ = 0;
     int64_t last_us_ = 0;
+    int64_t wake_started_us_ = 0;
+    bool gyro_on_ = true;
+    int64_t gyro_ready_us_ = 0;     // spinning up until then, 0 = steady
+    float gyro_rest_[3] = {};       // raw, smoothed: stands in while it is off
+    int64_t doze_started_us_ = 0;
+    bool doze_primed_ = false;
+    uint8_t doze_hits_ = 0;
+    float doze_ref_[3] = {};
     int32_t gsum_[3] = {0, 0, 0};
     int32_t asum_[3] = {0, 0, 0};
     // Rotates sensor axes so the pose seen during calibration reads as level
@@ -121,12 +145,7 @@ class Mpu6050AhrsNg {
     float g_off_[3] = {0.0f, 0.0f, 0.0f};
     float a_cal_[6] = {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
 
-    float q_[4] = {1.0f, 0.0f, 0.0f, 0.0f};
-    float kp_ = 30.0f;
-    float ki_ = 0.0f;
-    float ix_ = 0.0f;
-    float iy_ = 0.0f;
-    float iz_ = 0.0f;
+    MahonyFilter ahrs_{};
 
     Mpu6050Data data_{};
     ImuFrame batch_[kMaxBatch] = {};

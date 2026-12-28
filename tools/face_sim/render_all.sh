@@ -9,6 +9,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$ROOT/tools/face_sim/out
 SIM=$ROOT/build/face_sim/face_sim
 PY=${PYTHON:-$ROOT/.venv/bin/python3}
+[ -x "$PY" ] || PY=python3  # needs Pillow
 
 cmake -S "$ROOT/tools/face_sim" -B "$ROOT/build/face_sim" >/dev/null
 cmake --build "$ROOT/build/face_sim" --target face_sim >/dev/null
@@ -25,6 +26,7 @@ while read -r name scenario depth style edges extra; do
   echo "$OUT/$name.gif"
 done <<'EOF'
 gallery          gallery 60 0 1 --labeled --cols 5
+acts             acts    60 0 1 --labeled --cols 6
 tour_auto        tour    60 0 1
 tour_morph       tour    60 1 1
 tour_slide       tour    60 2 1

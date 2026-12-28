@@ -1,6 +1,6 @@
 {
   "name": "pipo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Pipo companion app (ReactLynx for Android and web)",
   "type": "module",
@@ -12,7 +12,7 @@
     "build:web": "rspeedy build && rsbuild build -c web/rsbuild.config.ts",
     "android": "PIPO_DEV=1 rspeedy build && cd android && ./gradlew assembleDebug"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "dependencies": {
     "@lynx-js/lynx-ui": "^3.146.0",
     "@lynx-js/react": "^0.129.3",

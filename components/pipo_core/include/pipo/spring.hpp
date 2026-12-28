@@ -16,6 +16,12 @@ struct Spring {
 
   void step(float target, float omega, float zeta, float dt) {
     if (dt <= 0.0f) return;
+    // Most springs sit still most of the time; soft-float maths is not free.
+    const float off = target - x;
+    if (off < 0.001f && off > -0.001f && v < 0.01f && v > -0.01f) {
+      snap(target);
+      return;
+    }
     // Keep h*omega <= 0.5 so stiff springs stay stable at large dt.
     int n = static_cast<int>(dt * omega * 2.0f) + 1;
     if (n > 8) n = 8;

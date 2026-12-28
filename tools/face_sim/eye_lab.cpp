@@ -69,7 +69,6 @@ void render(const Params& p, uint8_t* buf) {
   s.p[kRb] *= sx;
   s.p[kBend] *= sy;
   s.p[kFold] *= sx;
-  s.p[kShine] *= sy * open;
 
   const bool rim = pose.yaw != 0.0f || pose.pitch != 0.0f;
   const float eye_cx[2] = {-23.0f, 23.0f};
@@ -92,7 +91,7 @@ void render(const Params& p, uint8_t* buf) {
     g_max_points = std::max(g_max_points, path.n);
     proj.project_path(path);
     canvas.fill(path, Fill::kSolid);
-    build_eye_shine(path, m, eye_cx[e], 0.0f);
+    build_eye_star(path, m, eye_cx[e], 0.0f);
     if (path.nc) {
       proj.project_path(path);
       canvas.fill(path, Fill::kClear);

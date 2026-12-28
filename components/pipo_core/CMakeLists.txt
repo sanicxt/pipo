@@ -9,6 +9,7 @@ idf_component_register(
         "src/clock_service.cpp"
         "src/command_router.cpp"
         "src/display_backend.cpp"
+        "src/face_looks.cpp"
         "src/face_raster.cpp"
         "src/face_shapes.cpp"
         "src/gesture_classifier.cpp"

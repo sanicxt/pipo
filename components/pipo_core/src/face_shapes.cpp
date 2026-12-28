@@ -102,11 +102,11 @@ void add_spiral(Path& path, float cx, float cy, float radius, float angle, float
 void build_mouth_pose(Path& path, const MouthPose& m, float ax, float ay) {
   path.clear();
   constexpr int kN = 12;
-  constexpr float kLine = 1.3f;  // half thickness of a closed mouth
+  constexpr float kLine = 1.35f;  // half thickness of a closed mouth
   const float hw = m.width * 0.5f;
   if (hw < 1.0f) return;
   // Opening grows mostly downward, away from the eyes.
-  const float base = ay + 3.0f + m.open * 0.35f;
+  const float base = ay + 2.0f + m.open * 0.4f;
 
   const auto profile = [&](float u) {
     const float u2 = u * u;
@@ -130,23 +130,6 @@ void build_mouth_pose(Path& path, const MouthPose& m, float ax, float ay) {
   for (int i = 0; i <= kN; ++i) path.add(xs[i], top[i]);
   for (int i = kN; i >= 0; --i) path.add(xs[i], bot[i]);
   path.close_contour();
-
-  // Hollow inside once the lips are far enough apart for a 2 px rim.
-  constexpr float kRim = 2.0f;
-  if (m.open > 2.0f * kRim + 1.5f && hw > kRim + 2.0f) {
-    const float s = (hw - kRim) / hw;
-    for (int i = kN; i >= 0; --i) {
-      const float u = (-1.0f + 2.0f * i / kN) * s;
-      const float half = std::max(0.0f, m.open * 0.5f * profile(u / s) - kRim);
-      path.add(ax + m.dx + u * hw, centre(u) - half);
-    }
-    for (int i = 0; i <= kN; ++i) {
-      const float u = (-1.0f + 2.0f * i / kN) * s;
-      const float half = std::max(0.0f, m.open * 0.5f * profile(u / s) - kRim);
-      path.add(ax + m.dx + u * hw, centre(u) + half);
-    }
-    path.close_contour();
-  }
 }
 
 void add_teardrop(Path& path, float cx, float cy, float r, float tip) {
@@ -247,108 +230,101 @@ void build_eye(Path& path, const EyeShape& s, float cx, float cy) {
   if (deformed) deform(path, cx + s[kOx], cy + s[kOy], half_w, h * 0.5f, bend, fold);
 }
 
-void build_eye_shine(Path& path, const EyeShape& s, float cx, float cy) {
+void build_eye_star(Path& path, const EyeShape& s, float cx, float cy) {
   path.clear();
-  // A short diagonal glint in the upper outer corner. Thins out as the eye
-  // closes, then disappears.
-  const float t = s[kShine] < s[kH] * 0.18f ? s[kShine] : s[kH] * 0.18f;
-  if (t < 0.8f || s[kW] < 6.0f) return;
-  const float hw = s[kW] * 0.5f;
-  const float hh = s[kH] * 0.5f;
-  const float gx = cx + s[kOx] - hw * 0.42f;
-  const float gy = cy + s[kOy] - hh * 0.42f;
-  const float a = (hw < hh ? hw : hh) * 0.32f;
-  const Vec2 line[2] = {{gx - a, gy + a}, {gx + a, gy - a}};
-  path.stroke(line, 2, t);
+  const float r = std::min(s[kW], s[kH]) * 0.36f;
+  if (s[kStar] > 0.5f && r > 3.0f) add_star(path, cx + s[kOx], cy + s[kOy], r);
 }
 
+// Everything is drawn for a 20 px mouth setting and scaled from there.
 void build_mouth(Path& path, int shape, float width, float open, float ax, float ay) {
   path.clear();
-  const float mw = width;
-  const float mx = ax - mw * 0.5f;
-  const float my = ay;
-  const float cx = ax;
-  Vec2 line[16];
-
-  // Parabolic smile (k < 0) or frown (k > 0) across the mouth width.
-  const auto curve = [&](float base, float k) {
-    for (int i = 0; i <= 10; ++i) {
-      const float x = mx + (mw + 1.0f) * i / 10.0f;
-      const float n = (x - cx) / (mw * 0.5f);
-      line[i] = Vec2{x, my + base + n * n * k};
+  const float u = width / 20.0f;
+  const float t = 2.6f * (u < 0.55f ? 0.6f : 1.0f);  // line thickness
+  Vec2 line[13];
+  // Parabola `w` wide whose ends sit `rise` above its middle.
+  const auto curve = [&](float x, float y, float w, float rise) {
+    for (int i = 0; i <= 8; ++i) {
+      const float n = -1.0f + i * 0.25f;
+      line[i] = Vec2{x + n * w * 0.5f, y + rise * (1.0f - n * n)};
     }
-    path.vstroke(line, 11, 3.0f);
+    path.stroke(line, 9, t);
   };
-  const auto ring = [&](float y, float ro, float ri) {
-    path.circle(cx + 0.5f, my + y, ro);
-    path.circle(cx + 0.5f, my + y, ri, true);
+  // Lit half-moon with a dark tongue in the bottom.
+  const auto moon = [&](float rx, float ry) {
+    half_ellipse(path, ax, ay, rx, ry, 1.0f, false);
+    if (rx > 4.0f) path.ellipse(ax, ay + ry * 0.6f, rx * 0.44f, ry * 0.19f, true);
   };
-
   switch (shape) {
     case MOUTH_SMILE:
-      if (open > 0.1f) {
-        const float open_h = std::floor(open * 8.0f);
-        const float ow = mw - 4.0f;
-        const float oh = 4.0f + open_h;
-        path.rrect(mx + 2.0f, my, ow, oh, oh * 0.5f);
-        if (open_h > 2.0f) path.rrect(mx + 4.0f, my + 2.0f, ow - 4.0f, oh - 4.0f, (oh - 4.0f) * 0.5f, true);
-      } else {
-        curve(5.0f, -5.0f);
-      }
+      if (open > 0.1f) moon((5.0f + open * 3.0f) * u, (4.0f + open * 5.0f) * u);
+      else curve(ax, ay + 0.5f, 13.0f * u, 4.6f * u);
       break;
     case MOUTH_FROWN:
-      curve(0.0f, 4.0f);
+      curve(ax, ay + 5.5f * u, 12.0f * u, -4.2f * u);
       break;
     case MOUTH_OPEN:
-      path.rrect(mx + 4.0f, my - 2.0f, mw - 8.0f, 10.0f, 4.0f);
-      path.rrect(mx + 6.0f, my, mw - 12.0f, 6.0f, 3.0f, true);
+      moon(6.6f * u, 9.0f * u);
       break;
     case MOUTH_OOO:
-      ring(3.5f, 5.5f, 3.5f);
+      path.ellipse(ax, ay + 4.0f * u, 3.4f * u, 4.0f * u);
+      if (u > 0.7f) path.ellipse(ax, ay + 4.0f * u, 1.3f * u, 1.8f * u, true);
       break;
     case MOUTH_FLAT:
-      path.rrect(mx + 2.0f, my + 2.0f, mw - 4.0f, 3.0f, 1.0f);
+      path.rrect(ax - 5.5f * u, ay + 2.0f * u, 11.0f * u, t, t * 0.5f);
       break;
     case MOUTH_W: {
       const Vec2* hc = half_circle();
-      const float bump = std::floor(mw / 4.5f);
+      const float b = 4.1f * u;
       int n = 0;
-      for (int i = 0; i <= 12; i += 2) line[n++] = Vec2{cx - bump - bump * hc[i].x, my + 0.5f + 6.0f * hc[i].y};
-      for (int i = 12; i >= 0; i -= 2) line[n++] = Vec2{cx + 1.0f + bump + bump * hc[i].x, my + 0.5f + 6.0f * hc[i].y};
-      path.stroke(line, n, 2.5f);
+      for (int i = 12; i >= 0; i -= 2) line[n++] = Vec2{ax - b + b * hc[i].x, ay + 0.5f + 4.8f * u * hc[i].y};
+      for (int i = 10; i >= 0; i -= 2) line[n++] = Vec2{ax + b + b * hc[i].x, ay + 0.5f + 4.8f * u * hc[i].y};
+      path.stroke(line, n, t * 0.95f);
       break;
     }
-    case MOUTH_D: {
-      // Big laughing mouth: a half-moon outline with a tongue inside.
-      const float rx = mw * 0.5f;
-      const float ry = 11.0f;
-      const float x = cx + 0.5f;
-      half_ellipse(path, x, my, rx, ry, 1.0f, false);
-      half_ellipse(path, x, my + 2.0f, rx - 2.5f, ry - 4.5f, 1.0f, true);
-      half_ellipse(path, x, my + ry - 1.0f, rx * 0.55f, 4.5f, -1.0f, false);
+    case MOUTH_D:
+      moon(11.0f * u, 12.0f * u);
       break;
-    }
     case MOUTH_SMIRK:
-      line[0] = Vec2{mx, my + 4.5f};
-      line[1] = Vec2{mx + mw, my + 0.5f};
-      path.stroke(line, 2, 3.0f);
-      path.circle(mx + mw + 0.5f, my - 1.5f, 2.5f);
-      break;
-    case MOUTH_ZIGZAG: {
-      const int segs = 5;
-      const float seg_w = std::floor(mw / segs);
-      float px = mx;
-      line[0] = Vec2{px, my + 1.5f};
-      for (int i = 0; i < segs; ++i) {
-        const float nx = (i == segs - 1) ? mx + mw : px + seg_w;
-        line[i + 1] = Vec2{nx, my + 1.5f + ((i + 1) % 2 == 0 ? 0.0f : 4.0f)};
-        px = nx;
+      for (int i = 0; i <= 6; ++i) {
+        const float n = i / 6.0f;
+        line[i] = Vec2{ax + (-6.0f + 13.0f * n) * u, ay + (3.6f + 1.6f * n - 5.4f * n * n * n) * u};
       }
-      path.stroke(line, segs + 1, 3.0f);
+      path.stroke(line, 7, t);
       break;
-    }
+    case MOUTH_ZIGZAG:
+      for (int i = 0; i <= 6; ++i) line[i] = Vec2{ax + (-9.0f + 3.0f * i) * u, ay + (i & 1 ? 1.0f : 5.0f) * u};
+      path.stroke(line, 7, t * 0.9f);
+      break;
     case MOUTH_O:
-      ring(4.5f, 8.5f, 5.5f);
+      path.ellipse(ax, ay + 5.5f * u, 5.0f * u, 6.4f * u);
+      if (u > 0.55f) path.ellipse(ax, ay + 5.5f * u, 2.6f * u, 4.0f * u, true);
+      break;
+    case MOUTH_GRIN:
+      moon(9.6f * u, 10.5f * u);
+      break;
+    case MOUTH_POUT:
+      curve(ax, ay + 4.8f * u, 8.5f * u, -3.8f * u);
+      break;
+    case MOUTH_WAVY:
+      for (int i = 0; i <= 12; ++i) {
+        static const float kWave[8] = {0.0f, 0.7f, 1.0f, 0.7f, 0.0f, -0.7f, -1.0f, -0.7f};
+        line[i] = Vec2{ax + (-9.0f + 1.5f * i) * u, ay + (3.0f - 2.1f * kWave[i & 7]) * u};
+      }
+      path.stroke(line, 13, t * 0.9f);
+      break;
+    case MOUTH_BLEP:
+      half_ellipse(path, ax + 2.4f * u, ay + 4.2f * u, 3.6f * u, 5.6f * u, 1.0f, false);
+      curve(ax, ay + 0.5f, 13.0f * u, 4.2f * u);
+      break;
+    case MOUTH_GRIT:
+      path.rrect(ax - 9.0f * u, ay, 18.0f * u, 8.0f * u, 3.0f * u);
+      if (u > 0.55f) {
+        for (int i = 0; i < 4; ++i) path.rrect(ax + (-6.4f + 4.0f * i) * u, ay + 1.8f * u, 1.3f, 4.6f * u, 0.0f, true);
+      }
+      break;
+    case MOUTH_TINY:
+      path.rrect(ax - 2.4f * u, ay + 2.5f * u, 4.8f * u, t, t * 0.5f);
       break;
     default:
       break;

@@ -30,7 +30,7 @@ class ClockService {
     void invalidate() { last_draw_key_ = UINT32_MAX; }
 
   private:
-    uint32_t make_draw_key(uint32_t minute_of_day, bool colon_on, bool ble_connected, int battery_bars) const;
+    uint32_t make_draw_key(uint32_t second_of_day, bool ble_connected, int battery_bars) const;
     void save_retained_state();
     void update_tz_env() const;
 

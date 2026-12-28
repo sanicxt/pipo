@@ -16,6 +16,7 @@ static constexpr uint8_t kMetaMagic1 = 0x52; // 'R'
 }  // namespace
 
 void OtaService::reset() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (ota_handle_ != 0) {
         esp_ota_abort(ota_handle_);
     }
@@ -37,6 +38,8 @@ esp_err_t OtaService::set_packet_size(uint16_t packet_size) {
 }
 
 uint8_t OtaService::handle_control_write(uint8_t opcode) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    last_rx_us_ = esp_timer_get_time();
     if (opcode == kCtrlRequest) {
         if (in_progress_) {
             reset();
@@ -101,6 +104,7 @@ uint8_t OtaService::handle_control_write(uint8_t opcode) {
 }
 
 uint8_t OtaService::handle_data_write(const uint8_t* data, size_t len) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (data == nullptr || len == 0) {
         return kCtrlNop;
     }
@@ -153,6 +157,7 @@ uint8_t OtaService::handle_data_write(const uint8_t* data, size_t len) {
         return kCtrlDoneNak;
     }
 
+    last_rx_us_ = esp_timer_get_time();
     packets_rx_++;
     bytes_rx_ += static_cast<uint32_t>(len);
 
@@ -177,10 +182,18 @@ size_t OtaService::credit_payload(uint8_t (&out)[kCreditSize]) const {
     return kCreditSize;
 }
 
-void OtaService::poll() {
+bool OtaService::poll() {
     if (reboot_pending_ && esp_timer_get_time() >= static_cast<int64_t>(reboot_at_us_)) {
         esp_restart();
     }
+    if (!in_progress_) return false;
+    // A write in flight holds the lock for its flash erase; that is
+    // progress, so look again next frame.
+    std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
+    if (!lock.owns_lock() || !in_progress_ || esp_timer_get_time() - last_rx_us_ < kStallUs) return false;
+    ESP_LOGW(kTag, "no OTA data for %d s, giving up", static_cast<int>(kStallUs / 1000000));
+    set_error("Update stalled");
+    return true;
 }
 
 int OtaService::progress_percent() const {
@@ -203,6 +216,7 @@ bool OtaService::error_pending() const {
 }
 
 void OtaService::set_error(const char* msg) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     error_message_ = msg;
     show_error_until_us_ = esp_timer_get_time() + 3000000ULL;
     reset();

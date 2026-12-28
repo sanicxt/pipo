@@ -27,9 +27,9 @@ void GestureService::start(bool dummy_enabled, int i2c_sda_pin, int i2c_scl_pin,
 }
 
 void GestureService::restore(bool matching, uint32_t rt, uint32_t cf, uint32_t cd, const std::string& actions_csv) {
-    reaction_time_ms_ = rt;
-    confidence_percent_ = cf;
-    cooldown_ms_ = cd;
+    set_reaction_time(rt);
+    set_confidence(cf);
+    set_cooldown(cd);
 
     if (!actions_csv.empty()) {
         std::size_t start = 0;
@@ -37,11 +37,11 @@ void GestureService::restore(bool matching, uint32_t rt, uint32_t cf, uint32_t c
         int i = 0;
         while (i < kLabelCount) {
             if (end != std::string::npos) {
-                actions_[i] = actions_csv.substr(start, end - start);
+                set_action(i, actions_csv.substr(start, end - start));
                 start = end + 1;
                 end = actions_csv.find(',', start);
             } else {
-                actions_[i] = actions_csv.substr(start);
+                set_action(i, actions_csv.substr(start));
                 break;
             }
             i++;
@@ -61,7 +61,9 @@ void GestureService::set_matching_enabled(bool enabled) {
         if (enabled && !suspended_) {
             ESP_LOGI("pipo_gest", "Gestures enabled: Waking MPU");
             mpu_.wake();
+            gate_.reset(last_mpu_read_ms_);
         } else if (!enabled) {
+            dozing_ = false;
             ESP_LOGI("pipo_gest", "Gestures disabled: Sleeping MPU");
             mpu_.sleep();
         }
@@ -72,6 +74,7 @@ void GestureService::set_matching_enabled(bool enabled) {
 void GestureService::set_suspended(bool suspended) {
     if (suspended_ == suspended) return;
     suspended_ = suspended;
+    dozing_ = false;
 
     if (mpu_available_) {
         // If we are suspending, always sleep
@@ -83,9 +86,27 @@ void GestureService::set_suspended(bool suspended) {
         else if (matching_enabled_) {
             ESP_LOGI("pipo_gest", "System resumed: Waking MPU");
             mpu_.wake();
+            gate_.reset(last_mpu_read_ms_);
         }
     }
     if (suspended) reset_classifier();
+}
+
+void GestureService::set_doze(bool doze) {
+    if (doze == dozing_ || !suspended_ || !matching_enabled_ || !mpu_available_) return;
+    dozing_ = doze;
+    if (doze) mpu_.doze();
+    else mpu_.sleep();
+}
+
+bool GestureService::poll_pickup() { return dozing_ && mpu_available_ && mpu_.doze_moved(); }
+
+const char* GestureService::imu_power() const {
+    if (!mpu_available_) return "none";
+    if (calibrating()) return "full";
+    if (dozing_) return "doze";
+    if (suspended_ || !matching_enabled_) return "off";
+    return mpu_.gyro_on() ? "full" : "accel";
 }
 
 GestureThresholds GestureService::thresholds() const {
@@ -103,6 +124,8 @@ GestureThresholds GestureService::thresholds() const {
 
 void GestureService::reset_classifier() {
     classifier_.reset();
+    // Cutting a reaction short still has to give the old face back.
+    if (state_ == State::kActive) reaction_ended_ = true;
     state_ = State::kReady;
 }
 
@@ -135,6 +158,7 @@ bool GestureService::read_imu_batch() {
 }
 
 void GestureService::log_decision(const GestureDecision& d) {
+    if (!debug_) return;
     char buf[200];
     int len = std::snprintf(buf, sizeof(buf), "classify:");
     for (int i = 0; i < kLabelCount && len < static_cast<int>(sizeof(buf)) - 16; ++i) {
@@ -145,15 +169,15 @@ void GestureService::log_decision(const GestureDecision& d) {
     const char* winner = d.kind == GestureKind::kNone ? "none" : labels_[static_cast<int>(d.kind)];
     ESP_LOGI("pipo_gest", "%s taps=%u rev=%u conf=%u%% -> %s", buf, (unsigned)d.taps, (unsigned)d.reversals,
              (unsigned)d.confidence, winner);
-    if (!debug_) return;
 
-    // Kept under ~180 bytes so it fits one notification.
+    // Kept under 240 bytes so it fits one notification at the usual MTU.
     char line[240];
     int n = std::snprintf(line, sizeof(line),
-                          "gdbg:%s c%u w%u g%.0f z%.2f xy%.2f t%.0f y%.0f tp%u%s st%u r%u/%u k%u |",
+                          "gdbg:%s c%u w%u g%.0f z%.2f xy%.2f p%.2f t%.0f y%.0f h%.1f%s%s tp%u%s st%u d%.2f r%u/%u k%u |",
                           winner, (unsigned)d.confidence, (unsigned)d.window_ms, (double)d.peak_gyro,
-                          (double)d.peak_z, (double)d.peak_xy, (double)d.peak_tilt, (double)d.yaw,
-                          (unsigned)d.touch_pct, d.touched ? "T" : "", (unsigned)d.strong_ms,
+                          (double)d.peak_z, (double)d.peak_xy, (double)d.push, (double)d.peak_tilt,
+                          (double)d.yaw, (double)d.lift_cm, d.rested_before ? "R" : "", d.held_after ? "H" : "",
+                          (unsigned)d.touch_pct, d.touched ? "T" : "", (unsigned)d.strong_ms, (double)d.decay,
                           (unsigned)d.reversals, (unsigned)d.soft_reversals, (unsigned)d.taps);
     for (int i = 0; i < kLabelCount && n < static_cast<int>(sizeof(line)) - 14; ++i) {
         if (d.scores[i] >= 0.1f) {
@@ -176,6 +200,7 @@ std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
             return "";
         }
         last_mpu_read_ms_ = now_ms;
+        if (!mpu_.finish_wake()) return "";
         if (!read_imu_batch()) return "";
         // Every FIFO sample since the last frame, 5 ms apart and ending now.
         // The classifier keeps its baselines current during a reaction but
@@ -183,11 +208,13 @@ std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
         const int n = mpu_.batch_size();
         for (int i = 0; i < n; ++i) {
             const ImuSample s = to_sample(mpu_.batch(i));
+            gate_.sample(s.ax, s.ay, s.az);
             const uint32_t at = now_ms - static_cast<uint32_t>((n - 1 - i) * Mpu6050AhrsNg::kSamplePeriodMs);
             const bool armed = state_ == State::kReady && !d.decided;
             const GestureDecision r = classifier_.update(at, &s, touch_active, t, armed);
             if (r.decided && !d.decided) d = r;
         }
+        mpu_.set_gyro(gate_.update(now_ms, touch_active || classifier_.sampling() || !classifier_.resting()));
     } else {
         // Without a working IMU the classifier only sees the touch sensor,
         // so taps still make a pat.
@@ -207,11 +234,12 @@ std::string GestureService::poll(uint32_t now_ms, bool touch_active) {
             break;
 
         case State::kActive:
-            // Hold the reaction for rt, then go back to neutral.
+            // Hold the reaction for rt; the application then puts back the
+            // face it replaced.
             if (now_ms - state_start_ms_ >= reaction_time_ms_) {
                 state_ = State::kCooldown;
                 state_start_ms_ = now_ms;
-                return "neutral";
+                reaction_ended_ = true;
             }
             break;
 
@@ -242,14 +270,16 @@ void GestureService::start_calibration(int gesture_index, uint32_t now_ms) {
                                : current[gesture_index];
     reset_classifier();
 
+    dozing_ = false;
     if (mpu_available_) mpu_.wake();
+    gate_.reset(now_ms);
     ESP_LOGI("pipo_gest", "CAL: Starting calibration for gesture[%d] %s",
              gesture_index, labels_[gesture_index]);
 }
 
 void GestureService::abort_calibration() {
     calib_.reset();
-    if (mpu_available_ && !matching_enabled_) mpu_.sleep();
+    if (mpu_available_ && (!matching_enabled_ || suspended_)) mpu_.sleep();
     ESP_LOGI("pipo_gest", "CAL: Aborted");
 }
 
@@ -260,9 +290,10 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
     if (elapsed_total > CalibrationState::kTotalTimeoutMs) {
         ESP_LOGW("pipo_gest", "CAL: Timeout after %ums — aborting",
                  static_cast<unsigned>(elapsed_total));
+        const std::string gesture = labels_[calib_.gesture_index];
         calib_.reset();
-        if (mpu_available_ && !matching_enabled_) mpu_.sleep();
-        return "{\"type\":\"cal\",\"phase\":\"timeout\"}";
+        if (mpu_available_ && (!matching_enabled_ || suspended_)) mpu_.sleep();
+        return "{\"type\":\"cal\",\"phase\":\"timeout\",\"gesture\":\"" + gesture + "\"}";
     }
 
     // Touch-only calibration: no gyro present, only pat (index 0) is supported.
@@ -271,8 +302,9 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
         if (calib_.gesture_index != 0) {
             ESP_LOGW("pipo_gest", "CAL: gesture[%d] %s not supported without IMU",
                      calib_.gesture_index, labels_[calib_.gesture_index]);
+            const std::string gesture = labels_[calib_.gesture_index];
             calib_.reset();
-            return "{\"type\":\"cal\",\"phase\":\"timeout\"}";
+            return "{\"type\":\"cal\",\"phase\":\"timeout\",\"gesture\":\"" + gesture + "\"}";
         }
 
         const bool rising = !calib_.was_touch && touch_active;
@@ -323,12 +355,13 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
 
     if (now_ms - last_mpu_read_ms_ < 20) return "";
     last_mpu_read_ms_ = now_ms;
-    if (!read_mpu_sample()) return "";
+    if (!mpu_.finish_wake()) return "";
+    if (!read_imu_batch()) return "";
 
     // Same features the classifier scores, peak over this frame's samples,
     // so the thresholds line up.
     const GestureThresholds th = thresholds();
-    float vertical = 0.0f, gyro = 0.0f, horizontal = 0.0f;
+    float vertical = 0.0f, gyro = 0.0f, horizontal = 0.0f, tilt = 0.0f;
     const int n = mpu_.batch_size();
     for (int i = 0; i < n; ++i) {
         const ImuSample smp = to_sample(mpu_.batch(i));
@@ -337,9 +370,9 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
         vertical = std::max(vertical, classifier_.last_vertical());
         gyro = std::max(gyro, classifier_.last_gyro());
         horizontal = std::max(horizontal, classifier_.last_horizontal());
+        // From the last resting pose, as the classifier measures it.
+        tilt = std::max(tilt, classifier_.last_tilt());
     }
-    const auto& d = mpu_.data();
-    const float tilt = std::max(std::fabs(d.pitch), std::fabs(d.roll));
 
     switch (calib_.phase) {
         case CalibrationPhase::kWait: {
@@ -348,7 +381,6 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
                 calib_.phase_start_ms = now_ms;
                 calib_.capture_ms = 0;
                 calib_.peak_value = 0.0f;
-                calib_.start_tilt = tilt;
                 ESP_LOGI("pipo_gest", "CAL: NOW CAPTURING — perform gesture %s",
                          labels_[calib_.gesture_index]);
             }
@@ -364,7 +396,7 @@ std::string GestureService::calibration_tick(uint32_t now_ms, bool touch_active)
                 case 0: feature = vertical;   break;
                 case 1: feature = gyro;       break;
                 case 2: feature = horizontal; break;
-                case 3: feature = tilt - calib_.start_tilt;      break;
+                case 3: feature = tilt;       break;
             }
             if (feature > calib_.peak_value) calib_.peak_value = feature;
 
@@ -488,10 +520,14 @@ void GestureService::draw_calibration(DisplayBackend* display, int percent, bool
     display->send_buffer();
 }
 
-void GestureService::set_action(int index, const std::string& action) {
-    if (index >= 0 && index < kLabelCount) {
-        actions_[index] = action;
+bool GestureService::set_action(int index, const std::string& action) {
+    if (index < 0 || index >= kLabelCount || action.size() > 24) return false;
+    // Actions are stored comma separated and sent inside JSON.
+    for (const char c : action) {
+        if (static_cast<unsigned char>(c) < 0x20 || c == ',' || c == '"' || c == '\\') return false;
     }
+    actions_[index] = action;
+    return true;
 }
 
 std::string GestureService::action(int index) const {

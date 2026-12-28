@@ -37,6 +37,10 @@ jobs:
           semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
           pkg=$(jq -r .version pipo/package.json)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if ! [[ "$GITHUB_REF_NAME" =~ $semver ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME is not vX.Y.Z"
+              exit 1
+            fi
             version="${GITHUB_REF_NAME#v}"
           elif existing=$(git tag --points-at HEAD | grep -E "$semver" | sort -V | tail -n1) && [ -n "$existing" ]; then
             # Re-run of an already tagged commit: keep its version.
@@ -113,8 +117,10 @@ jobs:
 
   deploy-web:
     runs-on: ubuntu-latest
-    needs: [web-build]
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # After the release, so the site never offers firmware that has none. A
+    # manual run makes no release and redeploys the site only.
+    needs: [web-build, release]
+    if: ${{ !cancelled() && needs.web-build.result == 'success' && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
     permissions:
       pages: write
       id-token: write
@@ -210,8 +216,17 @@ jobs:
       - name: Write the release keystore (if secrets are set)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
+            # Gradle would quietly use the debug key, and that APK can't be
+            # updated by a properly signed one.
+            if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::The keystore secret is set but its passwords or alias are missing"
+              exit 1
+            fi
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "PIPO_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
           else

@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["@rsbuild/core/types"],
+    "noEmit": true
+  },
+  "files": [],
+  "references": [],
+  "include": ["./src/**/*.ts"]
+}

@@ -105,7 +105,15 @@ object PipoBle {
         closeGatt()
         finish(op, null)
       }
-      else -> finish(op, op.timeoutError)
+      // Its callback could still arrive and complete the next operation in
+      // its place, so the link can't be trusted any more.
+      Kind.WRITE, Kind.DESCRIPTOR -> {
+        val wasReady = ready
+        closeGatt()
+        finish(op, op.timeoutError)
+        failLinkOps("Pipo disconnected.")
+        if (wasReady) Host.emit("pipo:ble", JSONObject().put("type", "disconnect"))
+      }
     }
   }
 

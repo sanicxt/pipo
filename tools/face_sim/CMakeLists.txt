@@ -31,6 +31,7 @@ target_compile_options(u8g2_host PRIVATE -w -O2)
 add_executable(face_sim
   main.cpp
   ${REPO}/components/pipo_core/src/mochi_eyes_engine.cpp
+  ${REPO}/components/pipo_core/src/face_looks.cpp
   ${REPO}/components/pipo_core/src/face_raster.cpp
   ${REPO}/components/pipo_core/src/face_shapes.cpp)
 target_include_directories(face_sim PRIVATE
@@ -43,6 +44,7 @@ target_compile_options(face_sim PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter
 
 # Shape lab: face_shapes + raster only (no engine).
 add_executable(eye_lab eye_lab.cpp
+  ${REPO}/components/pipo_core/src/face_looks.cpp
   ${REPO}/components/pipo_core/src/face_raster.cpp
   ${REPO}/components/pipo_core/src/face_shapes.cpp)
 target_include_directories(eye_lab PRIVATE ${REPO}/components/pipo_core/include)
@@ -50,6 +52,9 @@ target_compile_options(eye_lab PRIVATE -O2 -Wall -Wextra)
 
 # Boot, menu, clock and notification screens.
 add_executable(ui_sim ui_sim.cpp ${REPO}/components/pipo_core/src/ui_screens.cpp
+  ${REPO}/components/pipo_core/src/face_looks.cpp
+  ${REPO}/components/pipo_core/src/face_raster.cpp
+  ${REPO}/components/pipo_core/src/face_shapes.cpp
   ${REPO}/components/pipo_core/src/notification_overlay.cpp)
 target_include_directories(ui_sim PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/shim

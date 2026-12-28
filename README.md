@@ -24,7 +24,7 @@
 
 ## Highlights
 
-- **Procedural 3D face engine** — Eyes and mouth are rendered mathematically on a 128×64 1-bit display with perspective projection, sub-stepped harmonic springs, curved/chevron eye profiles, 4×4 Bayer dithering, saccades, breathing, blinks, and expression transitions (`morph`, `slide`, `turn`, `wipe`).
+- **Procedural 3D face engine** — Eyes, brows, cheeks, mouths and manga symbols are drawn mathematically on a 128×64 1-bit display, and every mood plays its own little keyframed act (hops, eye rolls, dozing off) in under 200 bytes, with perspective projection, sub-stepped harmonic springs, curved/chevron eye profiles, 4×4 Bayer dithering, saccades, breathing, blinks, and expression transitions (`morph`, `slide`, `turn`, `wipe`).
 - **30+ moods & effects** — Happy, sad, angry, love, surprised, confused, sleepy, curious, nervous, knocked, joy, serene, squeeze, blank, sparkle, glee, worried, focused, annoyed, skeptic, frustrated, unimpressed, suspicious, squint, furious, scared, awe, plus UwU, XD, hearts, blush, teardrops, dizzy spirals, orbiting stars, and animated mouths (`talk`, `chew`, `wobble`, `laugh`, `cry`).
 - **IMU & touch gestures** — Eight gestures from the MPU6050/MPU6500 (auto-detected at `0x68`/`0x69`) and the touch sensor, alone or fused: pat, double tap, shake, swipe, pickup, knock, flip and hug. Per-gesture action mapping, live sensitivity tuning, and guided calibration.
 - **Cross-platform companion app (`pipo/`)** — One ReactLynx codebase targeting **Web Bluetooth (GitHub Pages)** and an **Android APK** with a pixel-exact 128×64 mirror powered by a TypeScript port of the firmware's 3D face engine.
@@ -125,7 +125,8 @@ flowchart TD
 - **Charging.** The TP4056 holds the cell at 4.2 V for the last part of the charge, so Pipo shows full before the cell is; the charger's blue/green LED is the real "full".
 - **Radio power on battery.** Wi-Fi transmits at 8.5 dBm and BLE at 0 dBm (+6 dBm on USB). With a gauge, Wi-Fi is skipped below 3.5 V.
 - **Idle saving on battery.** After 2 minutes without a touch, gesture or app command the OLED dims to a quarter of its brightness; while the app is connected but quiet for 20 s the BLE link slows down (the first tap after that can take about half a second); and after 30 minutes untouched with no phone connected Pipo goes to deep sleep (**Clock → Auto-sleep**, `0` turns it off). On any board the face renders at 30 fps only while something moves, 20 fps when idle and 15 fps on the clock, so the CPU light-sleeps more.
-- **Screen off.** **Clock → Screen off** (`set:so=<minutes>`, off by default) turns the OLED and the motion sensor off after that long untouched, on any board, while Bluetooth stays up. A forwarded phone notification lights the screen while it shows, then it goes dark again; a tap on the head brings it back.
+- **Screen off.** **Clock → Screen off** (`set:so=<minutes>`, off by default) turns the OLED off after that long untouched, on any board, while Bluetooth stays up and the motion sensor dozes. A forwarded phone notification lights the screen while it shows, then it goes dark again; a tap on the head or picking Pipo up brings it back.
+- **Motion sensor.** The gyro, most of the sensor's current, switches off after 4 seconds of rest; the accelerometer keeps watching, and any motion or touch brings the gyro back. With gestures off (**Moves → Gestures**) the whole sensor sleeps.
 - **Brownouts.** If the supply dips below the chip's brownout level (about 2.5 V), the ESP32-C3 restarts. On a battery Pipo then shows "low power, charge me" and sleeps until tapped instead of looping (unless the gauge reads a healthy cell, 3.7 V or more). **Device → Hardware → Last restart** in the app says why Pipo last restarted.
 
 If Pipo restarts on Wi-Fi or Bluetooth and Last restart says *Power dip (brownout)*:
@@ -187,6 +188,15 @@ tools/face_sim/regress.sh check     # pixel diff against baseline
 tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/out/
 ```
 
+### Gesture Simulator (host)
+
+The gesture classifier runs against simulated physics: Pipo on a desk, a mat or a bouncy bed, with hands, taps, knocks and a noisy IMU. The script prints what was recognised per surface and fails below its accuracy targets:
+
+```bash
+tools/gesture_sim/test.sh                  # full suite (~20 s)
+tools/gesture_sim/test.sh -n 10 -o pat -v  # only scenarios matching "pat", listing misses
+```
+
 ### OTA Firmware Updates
 
 - Open **Device → Firmware update** in the app, pick an ESP32-C3 app `.bin` built from this repository (matching target and partition table), and wait for validation and reboot. Every GitHub Release has one: `pipo-<version>-esp32c3-ota.bin`.
@@ -222,6 +232,7 @@ tools/face_sim/render_all.sh        # GIFs and contact sheets in tools/face_sim/
 │   ├── android/               Android host (Kotlin LynxView, BLE, NotificationListenerService)
 │   └── DESIGN.md              Visual design system & layout guidelines
 ├── tools/face_sim/            Host simulator, regression script, and render tools
+├── tools/gesture_sim/         Physics simulator and accuracy test for the gesture classifier
 ├── assets/                    Logo and demo GIF
 ├── .github/workflows/         GitHub Pages & ESP-IDF v6 firmware CI
 ├── API.md                     BLE command and JSON sync reference

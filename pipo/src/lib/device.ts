@@ -1,6 +1,8 @@
 // Device state and every command the app sends to Pipo. Ported from the
 // Svelte app's ble.svelte.ts; the logic is unchanged, only the plumbing
 // (transport, storage, reactivity) moved to the Lynx host bridge.
+import { mouthForExpression } from './oled-renderer';
+import { showToast } from './toast';
 import { BLE_CONFIG } from './ble-config';
 import { utf8Decode, utf8Encode } from './bytes';
 import { haptic, keepScreenOn, storageGet, storageSet } from './native';
@@ -106,7 +108,6 @@ const EXPRESSION_COMMANDS = new Set([
   'uwu',
   'xd',
   'neutral',
-  'idle',
 ]);
 
 const MOUTH_COMMANDS = new Set([
@@ -120,6 +121,12 @@ const MOUTH_COMMANDS = new Set([
   'smirk',
   'zigzag',
   'bigo',
+  'grin',
+  'pout',
+  'wavy',
+  'blep',
+  'grit',
+  'tiny',
 ]);
 
 const ACTION_COMMANDS = new Set([
@@ -182,17 +189,9 @@ export const pipoStore = createReactiveStore({
   breathingIntensity: 0.08,
   breathingSpeed: 0.3,
   settings: {
-    ew: 36,
-    eh: 36,
-    es: 10,
-    er: 8,
-    mw: 20,
+    ep: 0,
     lt: 1000,
     vt: 2000,
-    bi: 3,
-    gs: 6,
-    os: 12,
-    ss: 10,
     td: 3000,
     tr: 0,
     dp: 60,
@@ -223,6 +222,8 @@ export const pipoStore = createReactiveStore({
   clockEnabled: false,
   clockTimezoneOffset: 0,
   clockSeconds: 0,
+  /** When clockSeconds was read (Date.now()); Pipo's clock runs on from there. */
+  clockSecondsAt: 0,
   clock24Hour: true,
   hardware: {
     display: -1,
@@ -303,7 +304,7 @@ export function usesDeviceChooser(): boolean {
   return transport?.usesChooser ?? false;
 }
 
-let statusBuffer = '';
+let statusBuffer: number[] = [];
 let statusBufferAt = 0;
 let unlistenDisconnect: (() => void) | null = null;
 let statusHandlerRef: ((bytes: Uint8Array) => void) | null = null;
@@ -328,17 +329,8 @@ export function getBreathingEnabled() { return bleState.breathingEnabled; }
 export function getBreathingIntensity() { return bleState.breathingIntensity; }
 export function getBreathingSpeed() { return bleState.breathingSpeed; }
 
-export function getSettingsEw() { return bleState.settings.ew; }
-export function getSettingsEh() { return bleState.settings.eh; }
-export function getSettingsEs() { return bleState.settings.es; }
-export function getSettingsEr() { return bleState.settings.er; }
-export function getSettingsMw() { return bleState.settings.mw; }
 export function getSettingsLt() { return bleState.settings.lt; }
 export function getSettingsVt() { return bleState.settings.vt; }
-export function getSettingsBi() { return bleState.settings.bi; }
-export function getSettingsGs() { return bleState.settings.gs; }
-export function getSettingsOs() { return bleState.settings.os; }
-export function getSettingsSs() { return bleState.settings.ss; }
 export function getSettingsTd() { return bleState.settings.td; }
 export function getSettingsTr() { return bleState.settings.tr; }
 export function getSettingsDp() { return bleState.settings.dp; }
@@ -419,17 +411,12 @@ export function setBreathingEnabled(val: boolean) { bleState.breathingEnabled = 
 export function setBreathingIntensity(val: number) { bleState.breathingIntensity = val; }
 export function setBreathingSpeed(val: number) { bleState.breathingSpeed = val; }
 
-export function setSettingsEw(val: number) { bleState.settings.ew = val; }
-export function setSettingsEh(val: number) { bleState.settings.eh = val; }
-export function setSettingsEs(val: number) { bleState.settings.es = val; }
-export function setSettingsEr(val: number) { bleState.settings.er = val; }
-export function setSettingsMw(val: number) { bleState.settings.mw = val; }
 export function setSettingsLt(val: number) { bleState.settings.lt = val; }
 export function setSettingsVt(val: number) { bleState.settings.vt = val; }
-export function setSettingsBi(val: number) { bleState.settings.bi = val; }
-export function setSettingsGs(val: number) { bleState.settings.gs = val; }
-export function setSettingsOs(val: number) { bleState.settings.os = val; }
-export function setSettingsSs(val: number) { bleState.settings.ss = val; }
+export function setEyeStyle(style: number) {
+  bleState.settings.ep = style;
+  return sendCommand(`set:ep=${style}`);
+}
 export function setSettingsTd(val: number) { bleState.settings.td = val; }
 export function setSettingsTr(val: number) { bleState.settings.tr = val; }
 export function setSettingsDp(val: number) { bleState.settings.dp = val; }
@@ -439,9 +426,14 @@ export function setSettingsNd(val: number) { bleState.settings.nd = val; }
 export function setSettingsSt(val: number) { bleState.settings.st = val; }
 export function setSettingsSo(val: number) { bleState.settings.so = val; }
 
-export async function saveWifiCredentials(ssid: string, pass: string) {
-  await sendCommand(`wifi:ssid=${ssid}`);
-  await sendCommand(`wifi:pass=${pass}`);
+export async function saveWifiCredentials(ssid: string, pass: string): Promise<boolean> {
+  // An empty box for the network already stored means "unchanged": the app
+  // never shows the stored password unless asked.
+  const keepPass = !pass && ssid === bleState.wifi.ssid;
+  if (!(await sendCommand(`wifi:ssid=${ssid}`))) return false;
+  if (!keepPass && !(await sendCommand(`wifi:pass=${pass}`))) return false;
+  bleState.wifi.ssid = ssid;
+  return true;
 }
 
 export async function sendWifiSync() {
@@ -453,8 +445,22 @@ export function setWifiMode(mode: number) {
   void sendCommand(`set:wm=${mode}`);
 }
 
-export async function fetchWifiCredentials() {
+let wifiPassWaiter: ((pass: string | null) => void) | null = null;
+
+/** The password stored on Pipo, or null if it doesn't answer. */
+export async function fetchWifiPassword(): Promise<string | null> {
+  const reply = new Promise<string | null>((resolve) => {
+    const done = (pass: string | null) => {
+      clearTimeout(timer);
+      if (wifiPassWaiter === done) wifiPassWaiter = null;
+      resolve(pass);
+    };
+    // Pipo asks for a tap on its head first and gives up after 25 s.
+    const timer = setTimeout(() => done(null), 28_000);
+    wifiPassWaiter = done;
+  });
   await sendCommand('wifi:get');
+  return reply;
 }
 
 export async function sendWifiScan() {
@@ -474,7 +480,10 @@ export function setGesturePickupTiltDeg(val: number) { bleState.gesturePickupTil
 
 export function setBleWindowMs(val: number) { bleState.bleWindowMs = val; }
 export function setClockEnabled(val: boolean) { bleState.clockEnabled = val; }
-export function setClockSeconds(val: number) { bleState.clockSeconds = val; }
+export function setClockSeconds(val: number) {
+  bleState.clockSeconds = val;
+  bleState.clockSecondsAt = Date.now();
+}
 export function setClockTimezoneOffset(val: number) { bleState.clockTimezoneOffset = val; }
 export function setClock24Hour(val: boolean) { bleState.clock24Hour = val; }
 
@@ -514,6 +523,13 @@ export async function enableBluetoothAdapter(): Promise<void> {
   await refreshAdapterState(false);
 }
 
+let scanTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearScanTimer() {
+  if (scanTimer) clearTimeout(scanTimer);
+  scanTimer = null;
+}
+
 export async function startScanning(timeoutMs = 8000): Promise<void> {
   bleState.connectError = '';
   const ready = await refreshAdapterState(true);
@@ -528,14 +544,22 @@ export async function startScanning(timeoutMs = 8000): Promise<void> {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Scan failed';
     setTransientError(msg);
-  } finally {
-    setTimeout(() => {
-      bleState.scanning = false;
-    }, timeoutMs);
+    bleState.scanning = false;
+    return;
   }
+  clearScanTimer();
+  // A browser chooser is already closed by now, so nothing is still scanning.
+  if (transport.usesChooser) {
+    bleState.scanning = false;
+    return;
+  }
+  scanTimer = setTimeout(() => {
+    bleState.scanning = false;
+  }, timeoutMs);
 }
 
 export async function stopScanning(): Promise<void> {
+  clearScanTimer();
   bleState.scanning = false;
   await transport?.stopScan();
 }
@@ -610,6 +634,7 @@ export async function connect(): Promise<boolean> {
 }
 
 export async function reconnect(): Promise<boolean> {
+  if (bleState.connecting || bleState.otaRunning) return false;
   bleState.connecting = true;
   bleState.connectError = '';
   try {
@@ -651,12 +676,9 @@ export async function autoReconnect(): Promise<boolean> {
 }
 
 export async function resyncOnResume(): Promise<void> {
+  if (!transport) return; // resumed before start-up finished
   if (bleState.connected && !bleState.otaRunning) {
-    try {
-      await sendCommand('s:');
-    } catch {
-      cleanup();
-    }
+    await sendCommand('s:'); // a dead link is dropped by the failed write
   } else if (!bleState.connecting && bleState.lastSavedDevice) {
     await autoReconnect();
   }
@@ -716,7 +738,7 @@ function applyStatusJson(data: any) {
     if (data.clock) {
       if ('on' in data.clock) bleState.clockEnabled = data.clock.on === 1;
       if ('tz' in data.clock) bleState.clockTimezoneOffset = data.clock.tz;
-      if ('sec' in data.clock) bleState.clockSeconds = data.clock.sec;
+      if ('sec' in data.clock) setClockSeconds(data.clock.sec);
       if ('fmt' in data.clock) bleState.clock24Hour = data.clock.fmt === 24;
     }
     if (data.battery) {
@@ -743,7 +765,7 @@ function applyStatusJson(data: any) {
 
   if (data.type === 'cal') {
     bleState.calPhase = data.phase || 'idle';
-    bleState.calGesture = data.gesture || '';
+    if (data.gesture) bleState.calGesture = data.gesture;
     bleState.calPeak = parseFloat(data.peak) || 0;
     bleState.calNewThreshold = parseFloat(data.new) || 0;
     bleState.calOldThreshold = parseFloat(data.old) || 0;
@@ -764,7 +786,10 @@ function applyStatusJson(data: any) {
 
   if (data.type === 'wifi') {
     if ('ssid' in data) bleState.wifi.ssid = data.ssid;
-    if ('pass' in data) bleState.wifi.pass = data.pass;
+    if ('pass' in data) {
+      bleState.wifi.pass = data.pass;
+      wifiPassWaiter?.(data.pass);
+    }
   }
 
   if (data.type === 'wifi_scan') {
@@ -776,33 +801,43 @@ function applyStatusJson(data: any) {
   bleState.lastStatus = 'Sync complete';
 }
 
+/** Each expression brings its own mouth, on Pipo and in the mirror. */
+export function setCurrentExpression(face: string) {
+  bleState.currentExpression = face;
+  bleState.currentMouth = mouthForExpression(face);
+}
+
 function applyDeviceFace(raw: string) {
   const face = raw.trim().toLowerCase();
-  if (EXPRESSION_COMMANDS.has(face)) bleState.currentExpression = face;
+  if (EXPRESSION_COMMANDS.has(face)) setCurrentExpression(face);
 }
 
 function handleStatusBytes(bytes: Uint8Array) {
-  const chunk = utf8Decode(bytes);
+  let chunk = utf8Decode(bytes);
   const now = Date.now();
 
   // Long JSON replies arrive split across notifications a few ms apart. A
   // new message always opens with '{"type"', and a buffer that has sat for a
   // second lost a chunk, so either one starts over instead of jamming.
-  if (chunk.startsWith('{"type"') || now - statusBufferAt > 1000) statusBuffer = '';
+  // Pipo's own short lines never continue one either.
+  const ownLine = /^(face=|gdbg:|bat:)/.test(chunk);
+  if (chunk.startsWith('{"type"') || ownLine || now - statusBufferAt > 1000) statusBuffer = [];
   statusBufferAt = now;
 
-  if (chunk.startsWith('{') || statusBuffer) {
-    statusBuffer += chunk;
+  if (chunk.startsWith('{') || statusBuffer.length > 0) {
+    // Joined as bytes: a split can fall inside a multi-byte character.
+    for (const b of bytes) statusBuffer.push(b);
+    chunk = utf8Decode(new Uint8Array(statusBuffer));
 
     let data;
     try {
-      data = JSON.parse(statusBuffer);
+      data = JSON.parse(chunk);
     } catch {
       // Incomplete (a chunk can end in '}' mid-object); wait for more.
-      if (statusBuffer.length > 16384) statusBuffer = '';
+      if (statusBuffer.length > 16384) statusBuffer = [];
       return;
     }
-    statusBuffer = '';
+    statusBuffer = [];
     applyStatusJson(data);
     return;
   }
@@ -851,23 +886,32 @@ function handleStatusBytes(bytes: Uint8Array) {
     return;
   }
 
+  if (value === 'confirm:tap') {
+    showToast("Tap Pipo's head to share the password", 'info', 6000);
+    return;
+  }
+  if (value === 'confirm:no') {
+    wifiPassWaiter?.(null);
+    return;
+  }
+
   if (value.startsWith('ver=')) {
     bleState.firmwareVersion = value.substring(4).trim();
     return;
   }
 
   if (value.startsWith('ble:name=')) {
-    bleState.bleDeviceName = value.substring(9).split(' ')[0];
+    bleState.bleDeviceName = value.substring(9).replace(/ saved\. Reconnect now.*$/, '');
     return;
   }
 
-  const params = ['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td', 'tr', 'dp', 'ee', 'rt', 'cf', 'cd', 'gm', 'gtd'];
+  const params = ['ep', 'lt', 'vt', 'td', 'tr', 'dp', 'ee', 'rt', 'cf', 'cd', 'gm', 'gtd'];
   if (value.includes('=') || value.includes('gs:')) {
     params.forEach((param) => {
       const match = value.match(new RegExp(`${param}=(\\d+(\\.\\d+)?)`));
       if (match) {
         const val = parseFloat(match[1]);
-        if (['ew', 'eh', 'es', 'er', 'mw', 'lt', 'vt', 'bi', 'gs', 'os', 'ss', 'td', 'tr', 'dp', 'ee'].includes(param)) {
+        if (['ep', 'lt', 'vt', 'td', 'tr', 'dp', 'ee'].includes(param)) {
           (bleState.settings as Record<string, number>)[param] = val;
         } else if (param === 'rt') {
           bleState.gestureReactionTime = val;
@@ -916,8 +960,7 @@ function handleStatusBytes(bytes: Uint8Array) {
   const clockMatch = value.match(/clock:(on|off)\s+(\d{1,2}):(\d{2}):(\d{2})(?:\s+tz=(-?\d+))?(?:\s+fmt=(12|24))?/);
   if (clockMatch) {
     bleState.clockEnabled = clockMatch[1] === 'on';
-    bleState.clockSeconds =
-      parseInt(clockMatch[2]) * 3600 + parseInt(clockMatch[3]) * 60 + parseInt(clockMatch[4]);
+    setClockSeconds(parseInt(clockMatch[2]) * 3600 + parseInt(clockMatch[3]) * 60 + parseInt(clockMatch[4]));
     if (clockMatch[5] !== undefined) {
       bleState.clockTimezoneOffset = parseInt(clockMatch[5]);
     }
@@ -934,8 +977,16 @@ function handleStatusBytes(bytes: Uint8Array) {
 
 async function setupConnection(deviceInfo: SavedDevice): Promise<void> {
   try {
-    statusBuffer = '';
+    statusBuffer = [];
     statusHandlerRef = handleStatusBytes;
+
+    // First, so a link that drops during the steps below isn't missed.
+    let dropped = false;
+    unlistenDisconnect?.();
+    unlistenDisconnect = transport.onDisconnect(() => {
+      dropped = true;
+      cleanup();
+    });
 
     await transport.subscribe(BLE_CONFIG.SERVICE_UUID, BLE_CONFIG.STATUS_CHAR_UUID, (bytes) => {
       statusHandlerRef?.(bytes);
@@ -957,10 +1008,7 @@ async function setupConnection(deviceInfo: SavedDevice): Promise<void> {
 
     bleState.otaAvailable = await transport.hasService(BLE_CONFIG.OTA_SERVICE_UUID);
 
-    unlistenDisconnect?.();
-    unlistenDisconnect = transport.onDisconnect(() => {
-      cleanup();
-    });
+    if (dropped) throw new Error('Pipo disconnected. Try again.');
 
     bleState.connected = true;
     bleState.connecting = false;
@@ -980,7 +1028,7 @@ async function setupConnection(deviceInfo: SavedDevice): Promise<void> {
       }
     }, 300);
   } catch (error) {
-    cleanup();
+    await dropLink();
     throw error;
   }
 }
@@ -990,13 +1038,14 @@ function cleanup() {
   unlistenDisconnect?.();
   unlistenDisconnect = null;
   statusHandlerRef = null;
-  statusBuffer = '';
+  statusBuffer = [];
   void transport.unsubscribe(BLE_CONFIG.SERVICE_UUID, BLE_CONFIG.STATUS_CHAR_UUID);
   void transport.unsubscribe(BLE_CONFIG.SERVICE_UUID, BLE_CONFIG.GESTURE_CHAR_UUID);
   bleState.connected = false;
   bleState.connecting = false;
   bleState.wokeAt = 0;
   bleState.otaAvailable = false;
+  wifiPassWaiter?.(null);
   bleState.firmwareVersion = '';
   bleState.connectedDevice = null;
   bleState.hardware = {
@@ -1016,19 +1065,26 @@ function cleanup() {
   }
 }
 
+/** After a failure: also closes the radio link, or Pipo stays connected and
+ *  can't be found again. */
+async function dropLink(): Promise<void> {
+  cleanup();
+  await transport.disconnect();
+}
+
 export async function disconnect(): Promise<void> {
   await transport.disconnect();
   cleanup();
 }
 
-let writeQueue: Promise<void> = Promise.resolve();
+let writeQueue: Promise<boolean> = Promise.resolve(true);
 
 function updateLocalMirrorFromCommand(cmd: string) {
   const lower = cmd.trim().toLowerCase();
   const base = lower.split(/\s+/)[0];
 
   if (EXPRESSION_COMMANDS.has(base)) {
-    bleState.currentExpression = base;
+    setCurrentExpression(base);
     bleState.recentExpressions = [
       base,
       ...bleState.recentExpressions.filter((e) => e !== base),
@@ -1053,32 +1109,24 @@ function updateLocalMirrorFromCommand(cmd: string) {
   }
 }
 
-export async function sendCommand(cmd: string): Promise<void> {
-  if (!bleState.connected) {
-    throw new Error('Not connected');
-  }
+/** Sends a command, in order. Resolves to false if it didn't reach Pipo (the
+ *  link is then dropped and the error shown). */
+export function sendCommand(cmd: string): Promise<boolean> {
+  if (!bleState.connected) return Promise.reject(new Error('Not connected'));
   updateLocalMirrorFromCommand(cmd);
-  writeQueue = writeQueue
-    .then(async () => {
-      if (!bleState.connected) {
-        throw new Error('Not connected');
-      }
-      try {
-        await transport.write(
-          BLE_CONFIG.SERVICE_UUID,
-          BLE_CONFIG.COMMAND_CHAR_UUID,
-          utf8Encode(cmd),
-          true,
-        );
-      } catch (e) {
-        cleanup();
-        const msg = e instanceof Error ? e.message : 'Connection lost';
-        setTransientError(msg);
-        throw e;
-      }
-    })
-    .catch(() => {});
-  return writeQueue;
+  const task = writeQueue.then(async () => {
+    if (!bleState.connected) return false;
+    try {
+      await transport.write(BLE_CONFIG.SERVICE_UUID, BLE_CONFIG.COMMAND_CHAR_UUID, utf8Encode(cmd), true);
+      return true;
+    } catch (e) {
+      setTransientError(e instanceof Error ? e.message : 'Connection lost');
+      await dropLink();
+      return false;
+    }
+  });
+  writeQueue = task.catch(() => false);
+  return task;
 }
 
 // ==================== Gesture Calibration ====================
@@ -1143,16 +1191,13 @@ export async function sendOTA(
   bleState.otaRunning = true;
   keepScreenOn(true);
 
-  const mtu = await transport.mtu();
-  const packetSize = Math.max(20, Math.min(509, mtu - 3));
-
   let aborted = false;
   let rejectPending: ((e: Error) => void) | null = null;
 
   const unsubDisconnect = transport.onDisconnect(() => {
     aborted = true;
     rejectPending?.(new Error('Bluetooth disconnected during update'));
-    rejectPending = null;
+    clearAck();
     wakeStream?.();
   });
 
@@ -1164,27 +1209,37 @@ export async function sendOTA(
   let streamError = '';
   let wakeStream: (() => void) | null = null;
 
-  const waitAck = (timeoutMs: number): Promise<Uint8Array> =>
-    new Promise<Uint8Array>((res, rej) => {
+  let ackTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearAck = () => {
+    clearTimeout(ackTimer);
+    resolveAck = null;
+    rejectPending = null;
+  };
+
+  const waitAck = (timeoutMs: number): Promise<Uint8Array> => {
+    const ack = new Promise<Uint8Array>((res, rej) => {
       if (aborted) return rej(new Error('disconnected'));
       resolveAck = res;
       rejectPending = rej;
-      setTimeout(() => {
-        if (resolveAck) {
-          resolveAck = null;
-          rejectPending = null;
-          rej(new Error('Timed out waiting for Pipo'));
-        }
+      ackTimer = setTimeout(() => {
+        clearAck();
+        rej(new Error('Timed out waiting for Pipo'));
       }, timeoutMs);
     });
+    ack.catch(() => {}); // the write before the await may fail first
+    return ack;
+  };
 
   const otaCleanup = async () => {
+    clearAck();
+    wakeStream?.(); // clears its timer
     unsubDisconnect();
     await transport.unsubscribe(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_CONTROL_UUID);
     keepScreenOn(false);
   };
 
   try {
+    const packetSize = Math.max(20, Math.min(509, (await transport.mtu()) - 3));
     await transport.subscribe(BLE_CONFIG.OTA_SERVICE_UUID, BLE_CONFIG.OTA_CONTROL_UUID, (bytes) => {
       if (bytes.length === 0) return;
       const code = bytes[0];
@@ -1198,8 +1253,7 @@ export async function sendOTA(
       }
       if (resolveAck) {
         const r = resolveAck;
-        resolveAck = null;
-        rejectPending = null;
+        clearAck();
         r(bytes);
       } else if (code === OTA_CTRL_DONE_NAK) {
         streamError = 'Pipo rejected a firmware chunk';
@@ -1232,8 +1286,9 @@ export async function sendOTA(
       true,
     );
 
-    onProgress(1, 'Requesting update…');
-    const reqAckPromise = waitAck(10_000);
+    // Pipo with a touch sensor waits up to 25 s for a tap before it answers.
+    onProgress(1, "Tap Pipo's head to allow the update…");
+    const reqAckPromise = waitAck(28_000);
     await transport.write(
       BLE_CONFIG.OTA_SERVICE_UUID,
       BLE_CONFIG.OTA_CONTROL_UUID,
@@ -1244,7 +1299,7 @@ export async function sendOTA(
     const reqAck = reqAckBytes[0];
 
     if (reqAck !== OTA_CTRL_REQUEST_ACK) {
-      onProgress(0, `Update rejected (code ${reqAck}).`);
+      onProgress(0, "Pipo didn't get a tap on the head, so it kept its old firmware.");
       await otaCleanup();
       bleState.otaRunning = false;
       return false;

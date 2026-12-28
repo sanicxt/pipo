@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "esp_pm.h"
 #include "esp_rom_gpio.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -128,16 +129,14 @@ void Application::enter_sleep(uint32_t now_ms) {
     return;
   }
   sleep_requested_ = false;
+  // do_sleep() does not come back: it sleeps, or restarts if the touch is
+  // held through it.
   if (display_ && eyes_) {
-    bool was_shuffle = shuffle_.enabled();
-    if (was_shuffle) shuffle_.set_enabled(false);
-
     buzzer_.play_power_off();
     // Pipo dozes off (yawn, nod, z's) and the panel fades to dark.
     const uint8_t contrast = static_cast<uint8_t>(preferences_.getUInt("disp_con", 0x7f));
     ui::SleepScreen sleep_ui;
-    sleep_ui.begin(eyes_->eye_width(), eyes_->eye_height(), eyes_->space_between(),
-                   eyes_->border_radius(), now_ms);
+    sleep_ui.begin(now_ms);
     for (;;) {
       const uint32_t loop_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
       const bool more = sleep_ui.frame(*display_, loop_ms);
@@ -150,13 +149,6 @@ void Application::enter_sleep(uint32_t now_ms) {
     display_->prepare_sleep();
     ble_.stop();
     power_.do_sleep();
-
-    // If do_sleep returns, the sleep was aborted by user holding button too long!
-    display_->set_contrast(contrast);
-    dimmed_ = false;
-    if (was_shuffle) shuffle_.set_enabled(true);
-    eyes_->reset_emotions();
-    reset_sleep_timer(static_cast<uint32_t>(esp_timer_get_time() / 1000ULL));
   } else if (display_) {
     display_->clear();
     display_->send_buffer();
@@ -164,73 +156,6 @@ void Application::enter_sleep(uint32_t now_ms) {
     ble_.stop();
     power_.do_sleep();
   }
-}
-
-void draw_ota_screen(DisplayBackend& display, int pct, const char* line1, const char* line2, uint32_t now_ms) {
-  display.clear();
-  display.set_font_small();
-
-  bool is_error = (line1 != nullptr && std::string(line1).find("FAILED") != std::string::npos);
-
-  if (is_error) {
-    display.draw_frame(0, 0, 128, 64);
-    display.fill_box(2, 2, 124, 11);
-    display.set_color(0);
-    const int tw = display.text_width("CRITICAL ERROR");
-    display.draw_text((display.width() - tw) / 2, 9, "CRITICAL ERROR");
-    display.set_color(1);
-    display.set_font_medium();
-    const char* msg = line2 ? line2 : "UNKNOWN";
-    const int w2 = display.text_width(msg);
-    display.draw_text((display.width() - w2) / 2, 40, msg);
-  } else if (pct >= 0) {
-    // 1. Header (Tightened)
-    display.fill_box(0, 0, 128, 11);
-    display.set_color(0);
-    display.draw_text(4, 9, "RE-FLASHING SYSTEM...");
-    display.set_color(1);
-
-    // 2. Data Section (Grid layout)
-    display.set_font_medium();
-    char pct_buf[12];
-    std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", pct);
-    display.draw_text(4, 32, pct_buf);
-
-    display.set_font_small();
-    if (line2) {
-      // Shorter label 'DATA:' and fixed-position values to prevent out-of-bounds
-      display.draw_text(60, 22, "DATA:");
-      display.draw_text(60, 33, line2);
-    }
-
-    // 3. Robust Progress Bar (Moved up slightly)
-    display.draw_frame(2, 40, 124, 10);
-    const int fill_w = (120 * pct) / 100;
-    if (fill_w > 0) {
-      display.fill_box(4, 42, fill_w, 6);
-      display.set_color(0);
-      for (int i = 4; i < 4 + fill_w; i += 5) {
-        display.draw_vline(i, 42, 6);
-      }
-      display.set_color(1);
-    }
-
-    // 4. Footer (Moved to bottom pixel)
-    if (pct == 100) {
-      display.draw_text(30, 62, "[VERIFICATION OK]");
-    } else {
-      const int dots = (now_ms / 400) % 4;
-      char dots_s[8] = "----";
-      if (dots > 0) {
-        for(int i=0; i<dots; ++i) dots_s[i] = '>';
-        dots_s[dots] = '\0';
-      }
-      display.draw_text(4, 62, "STATUS: BUSY");
-      display.draw_text(80, 62, dots_s);
-    }
-  }
-
-  display.send_buffer();
 }
 
 constexpr size_t kTouchCandidatesCount = 10;
@@ -315,7 +240,7 @@ esp_err_t Application::start() {
     return err;
   }
 
-  std::srand(esp_timer_get_time() & 0xffffffff);
+  std::srand(esp_random());  // boot takes the same time every time
   ESP_ERROR_CHECK(preferences_.begin(kNvsNamespace));
 
   // Which board is this? Claimed once on the first boot and kept across OTA
@@ -453,22 +378,18 @@ esp_err_t Application::start() {
     if (mv == 0 || mv < kHealthyBatteryMv) {
       ESP_LOGW(kTag, "brownout reset on battery (%d mV): sleeping until touched", mv);
       if (display_ok) {
-        display_->clear();
-        display_->set_font_small();
-        const char* l1 = "low power";
-        const char* l2 = "charge me, then tap";
-        display_->draw_text((display_->width() - display_->text_width(l1)) / 2, 28, l1);
-        display_->draw_text((display_->width() - display_->text_width(l2)) / 2, 44, l2);
-        display_->send_buffer();
+        ui::draw_low_power(*display_);
         vTaskDelay(pdMS_TO_TICKS(3000));
         display_->clear();
         display_->send_buffer();
         display_->prepare_sleep();
       }
-      power_.do_sleep();  // returns only if the touch is held through it
+      power_.do_sleep();  // a touch held through it restarts Pipo for another try
     }
   }
 
+  const int eye_style_setting = static_cast<int>(preferences_.getUInt("eye_style", 0));
+  ui::set_eye_style(eye_style_setting);
   // Pipo wakes up on screen while the hardware comes up. boot_play() keeps
   // the eyes animating through what used to be plain delays.
   ui::BootScreen boot_ui;
@@ -481,12 +402,12 @@ esp_err_t Application::start() {
       vTaskDelay(pdMS_TO_TICKS(33));
     } while (static_cast<int32_t>(end - boot_ms()) > 0);
   };
-  boot_ui.set(3, "mmh...", ui::BootMood::kSleepy);
+  boot_ui.set(3, "five more minutes...", ui::BootMood::kSleepy);
+  boot_play(1100);
+  boot_ui.set(6, "*yaaawn*", ui::BootMood::kYawn);
   boot_play(800);
-  boot_ui.set(6, "", ui::BootMood::kYawn);
-  boot_play(800);
-  boot_ui.set(8, "oh! hi hi", ui::BootMood::kAwake);
-  boot_play(450);
+  boot_ui.set(8, "oh! I'm up!", ui::BootMood::kAwake);
+  boot_play(700);
 
   // Gyro calibration and touch auto-detection run concurrently in one 5s
   // window. The touch_probe callback is polled each IMU calibration iteration;
@@ -502,7 +423,7 @@ esp_err_t Application::start() {
                       config_.touch_active_level);
   }
 
-  const char* cal_text = want_touch_detect ? "hold me still~ boop?" : "hold me still~";
+  const char* cal_text = "keep me still, shh...";
   boot_ui.set(10, cal_text, ui::BootMood::kFocus);
 
   // Called on every calibration step: animates the screen (~30 fps) and, when
@@ -527,9 +448,9 @@ esp_err_t Application::start() {
     hw_.gyro = HwState::kAbsent;
   }
   if (hw_.gyro != HwState::kPresent && !config_.simulate_imu) {
-    boot_ui.set(55, hw_.gyro == HwState::kAbsent ? "no gyro, oh well" : "my gyro is sulking",
+    boot_ui.set(55, hw_.gyro == HwState::kAbsent ? "no motion sensor" : "motion sensor error",
                 ui::BootMood::kWorried);
-    boot_play(700);
+    boot_play(900);
   }
   gesture_.restore(preferences_.getBool("gm", true),
                     preferences_.getUInt("grt", 1500),
@@ -576,27 +497,17 @@ esp_err_t Application::start() {
 
   if (hw_.touch == HwState::kPresent) {
     if (want_touch_detect) {
-      boot_ui.set(62, "eep! found you", ui::BootMood::kHappy);
-      boot_play(500);
+      boot_ui.set(62, "hehe, that tickles!", ui::BootMood::kHappy);
+      boot_play(900);
     }
   } else {
-    boot_ui.set(62, "no boops today", ui::BootMood::kWorried);
-    boot_play(500);
+    boot_ui.set(62, "no touch sensor", ui::BootMood::kWorried);
+    boot_play(900);
   }
 
   eyes_ = std::make_unique<MochiEyesEngine>(*display_);
   eyes_->begin();
-  eyes_->set_width(preferences_.getInt("ew", 36),
-                   preferences_.getInt("ew", 36));
-  eyes_->set_height(preferences_.getInt("eh", 36),
-                    preferences_.getInt("eh", 36));
-  eyes_->set_space_between(preferences_.getInt("es", 10));
-  eyes_->set_border_radius(preferences_.getInt("er", 8),
-                           preferences_.getInt("er", 8));
-  eyes_->set_mouth_size(preferences_.getInt("mw", 20), 6);
-  eyes_->setGazeSpeed(static_cast<float>(preferences_.getInt("gs", 6)));
-  eyes_->setOpennessSpeed(static_cast<float>(preferences_.getInt("os", 12)));
-  eyes_->setSquishSpeed(static_cast<float>(preferences_.getInt("ss", 10)));
+  eyes_->set_eye_style(eye_style_setting);
   eyes_->set_breathing(preferences_.getBool("br_en", true),
                        preferences_.getFloat("br_int", 0.08f),
                        preferences_.getFloat("br_spd", 0.3f));
@@ -612,11 +523,23 @@ esp_err_t Application::start() {
   hw_.buzzer = buzzer_.initialized() ? HwState::kPresent : HwState::kAbsent;
   buzzer_.play_power_on();
   if (buzzer_.initialized()) {
-    boot_ui.set(75, "la la la~", ui::BootMood::kHappy);
-    boot_play(450);
+    boot_ui.set(75, "do re mi~", ui::BootMood::kHappy);
+    boot_play(600);
   }
 
+  // Before the WiFi sync below, which sets the clock and saves its state.
+  clock_.restore(preferences_.getBool("clk_on", false),
+                 preferences_.getBool("clk_24", true),
+                 static_cast<int16_t>(preferences_.getInt("clk_tz", 0)),
+                 preferences_.getULong64("clk_epoch", 0),
+                 preferences_.getUInt("clk_sec", 0));
+  was_clock_enabled_ = clock_.enabled();
+
   wifi_.init(preferences_);
+  wifi_.set_poster([this](std::function<void()> fn) {
+    std::lock_guard<std::mutex> lock(cmd_mutex_);
+    posted_.push_back(std::move(fn));
+  });
   // A low cell can't feed WiFi's TX bursts without browning out; without a
   // gauge there is nothing to check, and the capped TX power has to do.
   wifi_.set_power_check([this]() {
@@ -627,30 +550,51 @@ esp_err_t Application::start() {
     clock_.set_from_epoch_ms(epoch_ms, static_cast<int16_t>(preferences_.getInt("clk_tz", 0)));
   });
 
+  // After a power cut the clock only holds the last time it was told, so
+  // don't greet by it.
+  const esp_reset_reason_t why = esp_reset_reason();
+  bool clock_right = why != ESP_RST_POWERON && why != ESP_RST_BROWNOUT;
   if (wifi_mode == "on" && wifi_.configured() && wifi_.power_ok()) {
-    boot_ui.set(85, "what time is it?", ui::BootMood::kAwake);
-    boot_play(100);
-    const bool wifi_ok = wifi_.sync_blocking(20000);
-    boot_ui.set(92, wifi_ok ? "got it!" : "no wifi, oh well",
+    // Still before BLE starts, so the two radios never draw on the battery
+    // together, but on its own task: this can take 20 s, and Pipo should
+    // keep moving meanwhile.
+    boot_ui.set(85, "asking for the time", ui::BootMood::kLookDown);
+    bool wifi_ok = false;
+    bool finished = false;
+    if (wifi_.sync_async([&](const std::string &result) {
+          wifi_ok = result == "wifi sync ok";
+          finished = true;
+        })) {
+      while (!finished) {
+        if (display_ok) boot_play(33);
+        else vTaskDelay(pdMS_TO_TICKS(33));
+        run_queued_commands(boot_ms());  // delivers the result
+      }
+    }
+    boot_ui.set(92, wifi_ok ? "right on time!" : "no wifi, that's ok",
                 wifi_ok ? ui::BootMood::kHappy : ui::BootMood::kWorried);
-    boot_play(700);
+    boot_play(900);
+    clock_right = wifi_ok;
   }
 
-  boot_ui.set(100, "hiii!", ui::BootMood::kHappy);
-  boot_play(1100);
+  std::string hello = "hi, I'm " + preferences_.getString("ble_name", "Pipo") + "!";
+  if (hello.size() > 21) hello = "hi there!";  // one line of the small font
+  if (clock_right && clock_.has_time()) {
+    const uint32_t hour = clock_.seconds_of_day() / 3600U;
+    hello = hour < 5 ? "up late, huh?"
+            : hour < 12 ? "good morning!"
+            : hour < 18 ? "good afternoon!"
+            : hour < 23 ? "good evening!"
+                        : "up late, huh?";
+  }
+  boot_ui.set(100, hello.c_str(), ui::BootMood::kHappy);
+  boot_play(1500);
 
   shuffle_.restore(preferences_.getBool("shuf_en", true),
                    preferences_.getUInt("shuf_emin", 2000),
                    preferences_.getUInt("shuf_emax", 5000),
                    preferences_.getUInt("shuf_nmin", 2000),
                    preferences_.getUInt("shuf_nmax", 5000));
-  clock_.restore(preferences_.getBool("clk_on", false),
-                 preferences_.getBool("clk_24", true),
-                 static_cast<int16_t>(preferences_.getInt("clk_tz", 0)),
-                 preferences_.getULong64("clk_epoch", 0),
-                 preferences_.getUInt("clk_sec", 0));
-  was_clock_enabled_ = clock_.enabled();
-
   // Sync both fields so the first tick does not overwrite the NVS value with 0.
   sleep_timer_minutes_ = preferences_.getUInt("sleep_timer", config_.has_battery ? kDefaultSleepMinutes : 0);
   sleep_timer_setting_ = sleep_timer_minutes_;
@@ -670,6 +614,12 @@ esp_err_t Application::start() {
   commands_->set_sleep_callback([this]() {
       sleep_requested_ = true;
       sleep_requested_at_ms_ = static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
+  });
+
+  commands_->set_confirm_callback([this](const std::string &cmd) {
+      if (trusted_ || hw_.touch != HwState::kPresent) return false;
+      confirm_cmd_ = cmd;
+      return true;
   });
 
   power_.set_sleep_prepare_callback([this]() {
@@ -696,10 +646,13 @@ esp_err_t Application::start() {
 
 void Application::run_queued_commands(uint32_t now_ms) {
   std::deque<std::string> batch;
+  std::deque<std::function<void()>> posted;
   {
     std::lock_guard<std::mutex> lock(cmd_mutex_);
     batch.swap(cmd_queue_);
+    posted.swap(posted_);
   }
+  for (const auto &fn : posted) fn();
   if (!batch.empty()) settings_dirty_ = true;
   for (const std::string &cmd : batch) {
     const std::string response = commands_->handle(cmd, now_ms);
@@ -713,6 +666,49 @@ void Application::run_queued_commands(uint32_t now_ms) {
       last_app_command_ms_ = now_ms;
     }
   }
+}
+
+bool Application::update_confirm(uint32_t now_ms) {
+  constexpr uint32_t kWaitMs = 25000;
+  const bool gate = hw_.touch == HwState::kPresent && !trusted_;
+  ble_.set_ota_gate(gate);
+  if (!ble_.connected()) {
+    trusted_ = false;
+    confirm_cmd_.clear();
+  }
+  const bool wanted = ble_.ota_waiting() || !confirm_cmd_.empty();
+  if (!wanted) {
+    if (confirming_) {
+      confirming_ = false;
+      clock_.invalidate();
+    }
+    return false;
+  }
+  if (!confirming_) {
+    confirming_ = true;
+    confirm_since_ms_ = now_ms;
+    display_->set_power_save(false);
+    screen_off_ = false;
+    menu_.close();
+  }
+  note_activity(now_ms);
+  update_power_saving(now_ms);
+  frame_ms_ = kFrameMs;
+
+  const uint32_t waited = now_ms - confirm_since_ms_;
+  // Ignore a touch already there when the question came up.
+  const bool tapped = power_.poll(now_ms) != ButtonEvent::kNone && waited > 400;
+  if (tapped || waited >= kWaitMs) {
+    const std::string cmd = std::move(confirm_cmd_);
+    confirm_cmd_.clear();
+    trusted_ = tapped;
+    ble_.answer_ota(tapped);
+    if (!cmd.empty()) ble_.notify_status(tapped ? commands_->handle(cmd, now_ms) : std::string("confirm:no"));
+    return true;
+  }
+  ui::draw_confirm(*display_, ble_.ota_waiting() ? "to update" : "to share wifi",
+                   1.0f - static_cast<float>(waited) / kWaitMs, now_ms);
+  return true;
 }
 
 void Application::tick() {
@@ -745,7 +741,7 @@ void Application::tick() {
       ble_.start_advertising();
     }
   } else if (ble_window_open_ && !ota_active && !ble_.connected() &&
-             now_ms >= ble_window_deadline_ms_) {
+             static_cast<int32_t>(now_ms - ble_window_deadline_ms_) >= 0) {
     ble_.stop(false);
     ble_window_open_ = false;
   }
@@ -767,33 +763,32 @@ void Application::tick() {
   // all normal rendering and logic (IMU, gestures, splines) to speed up BLE transfer.
   if (ota_active) {
     if (display_) {
+      ui::UpdateView v;
+      char msg[32];
       if (ble_.ota().error_pending()) {
-        draw_ota_screen(*display_, 0, "OTA FAILED", ble_.ota().error_message() ? ble_.ota().error_message() : "Unknown", now_ms);
+        v.state = ui::UpdateView::kFailed;
+        v.detail = ble_.ota().error_message() ? ble_.ota().error_message() : "Unknown";
+      } else if (ble_.ota().reboot_pending()) {
+        v.state = ui::UpdateView::kDone;
+        v.detail = "waking up again";
       } else {
-        int pct = ble_.ota().progress_percent();
-        if (ble_.ota().reboot_pending()) {
-          pct = 100;
-          draw_ota_screen(*display_, pct, "OTA SUCCESS", "Rebooting...", now_ms);
+        v.percent = ble_.ota().progress_percent();
+        const unsigned kb_done = ble_.ota().bytes_received() / 1024U;
+        if (ble_.ota().progress_known()) {
+          std::snprintf(msg, sizeof(msg), "%u/%u KB", kb_done, static_cast<unsigned>(ble_.ota().expected_size() / 1024U));
         } else {
-          char msg[48];
-          const uint32_t kb_done = ble_.ota().bytes_received() / 1024U;
-          if (ble_.ota().progress_known()) {
-            const uint32_t kb_total = ble_.ota().expected_size() / 1024U;
-            std::snprintf(msg, sizeof(msg), "%lu/%lu KB",
-                          static_cast<unsigned long>(kb_done),
-                          static_cast<unsigned long>(kb_total));
-          } else {
-            std::snprintf(msg, sizeof(msg), "%lu KB",
-                          static_cast<unsigned long>(kb_done));
-          }
-          draw_ota_screen(*display_, pct, nullptr, msg, now_ms);
+          std::snprintf(msg, sizeof(msg), "%u KB", kb_done);
         }
+        v.detail = msg;
       }
+      ui::draw_update(*display_, v, now_ms);
     }
     vTaskDelay(pdMS_TO_TICKS(kOtaUiFrameMs));
     return;
   }
   // ---------------------------
+
+  if (update_confirm(now_ms)) return;
 
   const uint32_t sleep_timer = sleep_timer_setting_;
   if (sleep_timer != sleep_timer_minutes_) {
@@ -863,11 +858,13 @@ void Application::tick() {
     screen_off_ = screen_off;
     display_->set_power_save(screen_off);
     if (screen_off) {
-      gesture_.set_suspended(true);  // sleeps the IMU
+      gesture_.set_suspended(true);
+      gesture_.set_doze(true);  // picking Pipo up turns the screen back on
     } else {
       clock_.invalidate();  // the clock only redraws on change
     }
   }
+  if (screen_off_ && gesture_.poll_pickup()) note_activity(now_ms);
   if (screen_off_) {
     update_power_saving(now_ms);
     frame_ms_ = kClockFrameMs;  // still polls touch every frame
@@ -924,70 +921,15 @@ void Application::tick() {
     if (gesture_.calibrating() && display_) {
       const char* gesture_name = "unknown";
       switch (gesture_.calibration_gesture_index()) {
-        case 0: gesture_name = "Pat"; break;
-        case 1: gesture_name = "Shake"; break;
-        case 2: gesture_name = "Swipe"; break;
-        case 3: gesture_name = "Pickup"; break;
+        case 0: gesture_name = "pat"; break;
+        case 1: gesture_name = "shake"; break;
+        case 2: gesture_name = "swipe"; break;
+        case 3: gesture_name = "pick up"; break;
       }
       const auto phase = gesture_.calibration_phase();
-      const uint32_t capture_ms = gesture_.calibration_progress_ms();
-
-      display_->clear();
-      display_->set_font_small();
-
-      // Title
-      const char* title = "CALIBRATING";
-      int tw = display_->text_width(title);
-      display_->draw_text((display_->width() - tw) / 2, 10, title);
-
-      // Gesture name
-      tw = display_->text_width(gesture_name);
-      display_->draw_text((display_->width() - tw) / 2, 18, gesture_name);
-
-      // Phase indicator
-      const char* phase_str = "";
-      switch (phase) {
-        case CalibrationPhase::kWait: phase_str = "Get ready..."; break;
-        case CalibrationPhase::kCapturing:
-          { char buf[32];
-            std::snprintf(buf, sizeof(buf), "Capturing %lums", static_cast<unsigned long>(capture_ms));
-            phase_str = buf;
-            break; }
-        case CalibrationPhase::kComplete: phase_str = "Complete!"; break;
-        default: break;
-      }
-      tw = display_->text_width(phase_str);
-      display_->draw_text((display_->width() - tw) / 2, 32, phase_str);
-
-      // Progress bar
-      int bar_x = 14, bar_y = 40, bar_w = 100, bar_h = 8;
-      display_->draw_frame(bar_x, bar_y, bar_w, bar_h);
-      int fill = 0;
-      switch (phase) {
-        case CalibrationPhase::kWait:
-          fill = 10; break;
-        case CalibrationPhase::kCapturing:
-          fill = 10 + (90 * (int)capture_ms) / 3000;
-          if (fill > 100) fill = 100;
-          break;
-        case CalibrationPhase::kComplete:
-          fill = 100; break;
-        default: break;
-      }
-      if (fill > 0) {
-        display_->fill_rbox(bar_x + 2, bar_y + 2, ((bar_w - 4) * fill) / 100, bar_h - 4, 2);
-      }
-
-      // Peak value during capture
-      if (phase == CalibrationPhase::kCapturing) {
-        char peak_buf[32];
-        std::snprintf(peak_buf, sizeof(peak_buf), "Peak:%.3f", 
-                      (double)gesture_.calibration_peak());
-        tw = display_->text_width(peak_buf);
-        display_->draw_text((display_->width() - tw) / 2, 52, peak_buf);
-      }
-
-      display_->send_buffer();
+      ui::draw_practice(*display_, gesture_name, phase == CalibrationPhase::kCapturing,
+                        std::min(1.0f, gesture_.calibration_progress_ms() / 3000.0f),
+                        phase == CalibrationPhase::kComplete, now_ms);
     }
   } else {
     if (hw_.gyro == HwState::kPresent && !gesture_.mpu_available()) {
@@ -1003,8 +945,23 @@ void Application::tick() {
     const std::string gesture_debug = gesture_.take_debug();
     if (!gesture_debug.empty() && ble_.connected()) ble_.notify_status(gesture_debug);
     if (!gesture_cmd.empty() && !clock_.enabled() && !menu_.is_open()) {
-      commands_->handle(gesture_cmd, now_ms);
+      // Not manual: a reaction is a moment, so shuffle carries on after it.
+      const std::string before = commands_->face();
+      commands_->handle(gesture_cmd, now_ms, false);
+      reaction_face_ = commands_->face() != before ? commands_->face() : std::string();
+      face_before_reaction_ = before;
     }
+  }
+  if (gesture_.take_reaction_end()) reaction_over_ = true;
+  if (reaction_over_ && !clock_.enabled()) {
+    // Put back the face the reaction replaced, unless the app has changed it
+    // since. An expression command closes the clock, so that waits for the
+    // clock to be left.
+    if (!reaction_face_.empty() && commands_->face() == reaction_face_) {
+      commands_->handle(face_before_reaction_, now_ms, false);
+    }
+    reaction_face_.clear();
+    reaction_over_ = false;
   }
 
   // --- Tilt Compensation (Passive) ---

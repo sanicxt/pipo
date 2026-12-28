@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <ctime>
+#include <memory>
+#include <sys/time.h>
 
 #include "esp_event.h"
 #include "esp_log.h"
@@ -22,17 +24,6 @@ constexpr char kTag[] = "pipo_wifi";
 constexpr uint32_t kSyncTaskStack = 4096;
 constexpr uint16_t kMaxScanAps = 20;
 constexpr int8_t kWifiTxPowerQdbm = 34;  // 0.25 dBm units: 8.5 dBm
-
-struct SyncContext {
-  WifiTimeSyncService* self;
-  std::function<void(const std::string&)> on_done;
-  std::function<void()> pre_sync;
-};
-
-struct ScanContext {
-  WifiTimeSyncService* self;
-  std::function<void(const std::vector<WifiApInfo>&)> on_done;
-};
 
 volatile bool s_sta_started = false;
 volatile bool s_got_ip = false;
@@ -57,33 +48,76 @@ void wifi_event_handler(void* arg, esp_event_base_t event_base, int32_t event_id
     s_got_ip = true;
   }
 }
-
-void sync_task(void* arg) {
-  auto* ctx = static_cast<SyncContext*>(arg);
-  // Checked before pre_sync stops BLE, so a refused sync keeps the link.
-  const bool powered = ctx->self->power_ok();
-  if (powered && ctx->pre_sync) ctx->pre_sync();
-  const bool ok = powered && ctx->self->sync_blocking(20000);
-  if (ctx->on_done) {
-    ctx->on_done(ok        ? "wifi sync ok"
-                 : powered ? "wifi sync failed: " + ctx->self->last_status()
-                           : std::string("wifi sync failed: battery too low for wifi"));
-  }
-  delete ctx;
-  vTaskDelete(nullptr);
-}
-
-void scan_task(void* arg) {
-  auto* ctx = static_cast<ScanContext*>(arg);
-  std::vector<WifiApInfo> aps;
-  ctx->self->scan_aps(5000, aps);
-  if (ctx->on_done) {
-    ctx->on_done(aps);
-  }
-  delete ctx;
-  vTaskDelete(nullptr);
-}
 }  // namespace
+
+struct WifiTimeSyncService::SyncContext {
+  WifiTimeSyncService* self;
+  std::function<void(const std::string&)> on_done;
+  std::function<void()> pre_sync;
+};
+
+struct WifiTimeSyncService::ScanContext {
+  WifiTimeSyncService* self;
+  std::function<void(const std::vector<WifiApInfo>&)> on_done;
+};
+
+void WifiTimeSyncService::sync_task(void* arg) {
+  {
+    std::unique_ptr<SyncContext> ctx(static_cast<SyncContext*>(arg));
+    WifiTimeSyncService* self = ctx->self;
+    // Checked before pre_sync stops BLE, so a refused sync keeps the link.
+    const bool powered = self->power_ok();
+    if (powered && ctx->pre_sync) {
+      vTaskDelay(pdMS_TO_TICKS(200));  // lets the "started" reply reach the app
+      auto done = std::make_shared<std::atomic<bool>>(false);
+      self->post_([pre = ctx->pre_sync, done]() {
+        pre();
+        *done = true;
+      });
+      for (int i = 0; i < 100 && !*done; ++i) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    const bool ok = powered && self->sync_claimed(20000);
+    const std::string result = ok        ? "wifi sync ok"
+                               : powered ? "wifi sync failed: " + self->last_status()
+                                         : std::string("wifi sync failed: battery too low for wifi");
+    self->busy_ = false;
+    self->post_([self, ok, result, on_done = ctx->on_done]() {
+      if (ok) self->report_time();
+      if (on_done) on_done(result);
+    });
+  }  // vTaskDelete never returns, so destructors must have run by now
+  vTaskDelete(nullptr);
+}
+
+void WifiTimeSyncService::scan_task(void* arg) {
+  {
+    std::unique_ptr<ScanContext> ctx(static_cast<ScanContext*>(arg));
+    std::vector<WifiApInfo> aps;
+    ctx->self->scan_claimed(aps);
+    ctx->self->busy_ = false;
+    ctx->self->post_([aps = std::move(aps), on_done = ctx->on_done]() {
+      if (on_done) on_done(aps);
+    });
+  }  // vTaskDelete never returns, so destructors must have run by now
+  vTaskDelete(nullptr);
+}
+
+bool WifiTimeSyncService::begin() {
+  bool idle = false;
+  return busy_.compare_exchange_strong(idle, true);
+}
+
+void WifiTimeSyncService::set_status(const char* status) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  last_status_ = status;
+}
+
+// SNTP has set the system clock by now; this passes it on to the clock.
+void WifiTimeSyncService::report_time() {
+  struct timeval tv {};
+  gettimeofday(&tv, nullptr);
+  if (on_time_) on_time_(static_cast<uint64_t>(tv.tv_sec) * 1000ULL + static_cast<uint64_t>(tv.tv_usec / 1000));
+}
 
 void WifiTimeSyncService::init(Preferences& prefs) {
   prefs_ = &prefs;
@@ -92,22 +126,37 @@ void WifiTimeSyncService::init(Preferences& prefs) {
 }
 
 bool WifiTimeSyncService::configured() const {
-  return !ssid_.empty();
+  return !ssid().empty();
 }
 
 void WifiTimeSyncService::set_ssid(const std::string& ssid) {
-  ssid_ = ssid;
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ssid_ = ssid;
+  }
   if (prefs_) prefs_->putString("wifi_ssid", ssid.c_str());
 }
 
 void WifiTimeSyncService::set_pass(const std::string& pass) {
-  pass_ = pass;
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    pass_ = pass;
+  }
   if (prefs_) prefs_->putString("wifi_pass", pass.c_str());
 }
 
-std::string WifiTimeSyncService::ssid() const { return ssid_; }
-std::string WifiTimeSyncService::pass() const { return pass_; }
-std::string WifiTimeSyncService::last_status() const { return last_status_; }
+std::string WifiTimeSyncService::ssid() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return ssid_;
+}
+std::string WifiTimeSyncService::pass() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return pass_;
+}
+std::string WifiTimeSyncService::last_status() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return last_status_;
+}
 
 void WifiTimeSyncService::set_time_callback(std::function<void(uint64_t)> cb) {
   on_time_ = std::move(cb);
@@ -119,7 +168,7 @@ bool WifiTimeSyncService::bring_up() {
   s_disconnect_reason = 0;
 
   if (!power_ok()) {
-    last_status_ = "battery too low for wifi";
+    set_status("battery too low for wifi");
     return false;
   }
 
@@ -138,7 +187,7 @@ bool WifiTimeSyncService::bring_up() {
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   const esp_err_t init_rc = esp_wifi_init(&cfg);
   if (init_rc != ESP_OK) {
-    last_status_ = "wifi init failed";
+    set_status("wifi init failed");
     if (netif_) {
       esp_netif_destroy_default_wifi(netif_);
       netif_ = nullptr;
@@ -151,10 +200,15 @@ bool WifiTimeSyncService::bring_up() {
     return false;
   }
 
+  // Our own NVS keys hold the credentials; the driver's copy would only be
+  // another flash write on every sync and scan.
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);
   esp_wifi_set_mode(WIFI_MODE_STA);
   wifi_config_t wc = {};
-  std::strncpy(reinterpret_cast<char*>(wc.sta.ssid), ssid_.c_str(), sizeof(wc.sta.ssid) - 1);
-  std::strncpy(reinterpret_cast<char*>(wc.sta.password), pass_.c_str(), sizeof(wc.sta.password) - 1);
+  // Both fields may be full length without a terminator.
+  const std::string ssid_now = ssid(), pass_now = pass();
+  std::memcpy(wc.sta.ssid, ssid_now.data(), std::min(ssid_now.size(), sizeof(wc.sta.ssid)));
+  std::memcpy(wc.sta.password, pass_now.data(), std::min(pass_now.size(), sizeof(wc.sta.password)));
   wc.sta.pmf_cfg.capable = true;
   esp_wifi_set_config(WIFI_IF_STA, &wc);
   if (esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, nullptr) != ESP_OK) {
@@ -164,7 +218,7 @@ bool WifiTimeSyncService::bring_up() {
     ESP_LOGW(kTag, "failed to register IP_EVENT handler");
   }
   if (esp_wifi_start() != ESP_OK) {
-    last_status_ = "wifi start failed";
+    set_status("wifi start failed");
     esp_wifi_deinit();
     if (netif_) {
       esp_netif_destroy_default_wifi(netif_);
@@ -199,6 +253,8 @@ bool WifiTimeSyncService::bring_up() {
 }
 
 void WifiTimeSyncService::bring_down() {
+  esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
+  esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler);
   esp_wifi_stop();
   esp_wifi_deinit();
   if (netif_) {
@@ -210,7 +266,6 @@ void WifiTimeSyncService::bring_down() {
     esp_pm_lock_delete(pm_lock_);
     pm_lock_ = nullptr;
   }
-  syncing_ = false;
 }
 
 bool WifiTimeSyncService::sync_locked(uint32_t timeout_ms) {
@@ -240,7 +295,7 @@ bool WifiTimeSyncService::sync_locked(uint32_t timeout_ms) {
     vTaskDelay(pdMS_TO_TICKS(500));
   }
   if (!got_ip) {
-    last_status_ = "wifi connect timeout";
+    set_status("wifi connect timeout");
     return false;
   }
 
@@ -250,7 +305,7 @@ bool WifiTimeSyncService::sync_locked(uint32_t timeout_ms) {
   esp_sntp_config_t sntp_config = ESP_NETIF_SNTP_DEFAULT_CONFIG("time.google.com");
   const esp_err_t sntp_rc = esp_netif_sntp_init(&sntp_config);
   if (sntp_rc != ESP_OK) {
-    last_status_ = "sntp init failed";
+    set_status("sntp init failed");
     return false;
   }
   const esp_err_t wait_rc = esp_netif_sntp_sync_wait(pdMS_TO_TICKS(remaining));
@@ -261,49 +316,31 @@ bool WifiTimeSyncService::sync_locked(uint32_t timeout_ms) {
     time_t now = 0;
     time(&now);
     if (now > 1000000000) {
-      if (on_time_) on_time_(static_cast<uint64_t>(now) * 1000ULL);
-      last_status_ = "synced";
+      set_status("synced");
     } else {
       synced = false;
-      last_status_ = "sntp time invalid";
+      set_status("sntp time invalid");
     }
   } else {
-    last_status_ = "sntp timeout";
+    set_status("sntp timeout");
   }
 
   return synced;
 }
 
-bool WifiTimeSyncService::sync_blocking(uint32_t timeout_ms) {
+bool WifiTimeSyncService::sync_claimed(uint32_t timeout_ms) {
   if (!configured()) {
-    last_status_ = "no wifi configured";
+    set_status("no wifi configured");
     return false;
   }
-  if (syncing_) {
-    last_status_ = "already syncing";
-    return false;
-  }
-  syncing_ = true;
-  if (!bring_up()) {
-    syncing_ = false;
-    return false;
-  }
+  if (!bring_up()) return false;
   const bool ok = sync_locked(timeout_ms);
   bring_down();
   return ok;
 }
 
-bool WifiTimeSyncService::scan_aps(uint32_t timeout_ms, std::vector<WifiApInfo>& out) {
-  out.clear();
-  if (syncing_) {
-    last_status_ = "already syncing";
-    return false;
-  }
-  syncing_ = true;
-  if (!bring_up()) {
-    syncing_ = false;
-    return false;
-  }
+bool WifiTimeSyncService::scan_claimed(std::vector<WifiApInfo>& out) {
+  if (!bring_up()) return false;
 
   wifi_scan_config_t scan_cfg = {};
   scan_cfg.show_hidden = true;
@@ -328,20 +365,32 @@ bool WifiTimeSyncService::scan_aps(uint32_t timeout_ms, std::vector<WifiApInfo>&
       }
     }
   }
-  last_status_ = scan_rc == ESP_OK ? "scan done" : "scan failed";
+  set_status(scan_rc == ESP_OK ? "scan done" : "scan failed");
   bring_down();
   return scan_rc == ESP_OK;
 }
 
-void WifiTimeSyncService::scan_async(std::function<void(const std::vector<WifiApInfo>&)> on_done) {
+bool WifiTimeSyncService::scan_async(std::function<void(const std::vector<WifiApInfo>&)> on_done) {
+  if (!post_ || !begin()) return false;
   auto* ctx = new ScanContext{this, std::move(on_done)};
-  xTaskCreate(scan_task, "wifi_scan", kSyncTaskStack, ctx, tskIDLE_PRIORITY + 1, nullptr);
+  if (xTaskCreate(scan_task, "wifi_scan", kSyncTaskStack, ctx, tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
+    delete ctx;
+    busy_ = false;
+    return false;
+  }
+  return true;
 }
 
-void WifiTimeSyncService::sync_async(std::function<void(const std::string&)> on_done,
+bool WifiTimeSyncService::sync_async(std::function<void(const std::string&)> on_done,
                                      std::function<void()> pre_sync) {
+  if (!post_ || !begin()) return false;
   auto* ctx = new SyncContext{this, std::move(on_done), std::move(pre_sync)};
-  xTaskCreate(sync_task, "wifi_sync", kSyncTaskStack, ctx, tskIDLE_PRIORITY + 1, nullptr);
+  if (xTaskCreate(sync_task, "wifi_sync", kSyncTaskStack, ctx, tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
+    delete ctx;
+    busy_ = false;
+    return false;
+  }
+  return true;
 }
 
 }  // namespace pipo

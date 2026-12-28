@@ -26,12 +26,12 @@ struct RetainedClockState {
 
 constexpr uint32_t kClockStateMagic = 0x4C434B32U;
 constexpr uint32_t kSaneTimeMinSec = 1704067200U; // 2024-01-01
+constexpr uint32_t kManualTimeMinSec = 86400U;
 
 RTC_NOINIT_ATTR RetainedClockState s_clock_state;
 
-// Redraw key layout: bits 0-10 minute of day, 12-18 battery bars + 1,
-// 30 BLE link, 31 colon phase.
-constexpr uint32_t kDrawKeyColonBit = 0x80000000U;
+// Redraw key layout: bits 0-16 second of day, 17-19 battery bars + 1,
+// 30 BLE link.
 constexpr uint32_t kDrawKeyBleBit = 0x40000000U;
 
 uint64_t read_system_time_ms() {
@@ -50,16 +50,8 @@ void set_system_time(uint64_t epoch_ms_value) {
 
 }  // namespace
 
-uint32_t ClockService::make_draw_key(uint32_t minute_of_day, bool colon_on, bool ble_connected,
-                                     int battery_bars) const {
-    uint32_t key = minute_of_day | (static_cast<uint32_t>(battery_bars + 1) << 12);
-    if (colon_on) {
-        key |= kDrawKeyColonBit;
-    }
-    if (ble_connected) {
-        key |= kDrawKeyBleBit;
-    }
-    return key;
+uint32_t ClockService::make_draw_key(uint32_t second_of_day, bool ble_connected, int battery_bars) const {
+    return second_of_day | (static_cast<uint32_t>(battery_bars + 1) << 17) | (ble_connected ? kDrawKeyBleBit : 0U);
 }
 
 void ClockService::save_retained_state() {
@@ -69,13 +61,9 @@ void ClockService::save_retained_state() {
 
 void ClockService::update_tz_env() const {
     char tz_buf[32];
-    int hours = tz_offset_minutes_ / 60;
-    int mins = std::abs(tz_offset_minutes_ % 60);
-    if (mins == 0) {
-        std::snprintf(tz_buf, sizeof(tz_buf), "GMT%d", hours);
-    } else {
-        std::snprintf(tz_buf, sizeof(tz_buf), "GMT%d:%02d", hours, mins);
-    }
+    // The sign is written apart so offsets under an hour keep it.
+    const int total = std::abs(static_cast<int>(tz_offset_minutes_));
+    std::snprintf(tz_buf, sizeof(tz_buf), "GMT%s%d:%02d", tz_offset_minutes_ < 0 ? "-" : "", total / 60, total % 60);
     setenv("TZ", tz_buf, 1);
     tzset();
     ESP_LOGD(kTag, "TZ set to %s", tz_buf);
@@ -83,9 +71,12 @@ void ClockService::update_tz_env() const {
 
 void ClockService::restore(bool enabled, bool use24, int16_t tz_offset, uint64_t epoch_ms_value, uint32_t manual_sec) {
     time_t now = time(nullptr);
-    bool is_sane = now > kSaneTimeMinSec;
+    const bool is_sane = now > kSaneTimeMinSec;
+    // A time set by hand runs from the first days of 1970 (set_time_of_day);
+    // a clock that lost power restarts below that.
+    const bool still_running = s_clock_state.has_epoch ? is_sane : now >= kManualTimeMinSec;
 
-    if (s_clock_state.magic == kClockStateMagic && s_clock_state.has_time && is_sane) {
+    if (s_clock_state.magic == kClockStateMagic && s_clock_state.has_time && still_running) {
         // Deep sleep or soft reset — ESP-IDF maintains gettimeofday() via RTC.
         // Just restore our preference flags.
         enabled_ = s_clock_state.enabled;
@@ -138,7 +129,7 @@ void ClockService::set_time_of_day(uint8_t hours, uint8_t minutes, uint8_t secon
                            static_cast<uint32_t>(seconds % 60U);
     time_t synthetic = static_cast<time_t>(day_seconds) +
                        static_cast<time_t>(tz_offset_minutes_) * 60 +
-                       86400 * 2;  // keep positive
+                       86400 * 2;  // keep above kManualTimeMinSec in every timezone
     struct timeval tv {};
     tv.tv_sec = synthetic;
     tv.tv_usec = 0;
@@ -213,7 +204,7 @@ void ClockService::draw(DisplayBackend& display, bool ble_connected, int battery
     v.ble_connected = ble_connected;
     v.battery_bars = battery_bars;
     const uint32_t sod = seconds_of_day();
-    v.colon_on = (sod % 2U) == 0U;
+    v.second = static_cast<int>(sod % 60U);
     if (has_time_) {
         time_t now = time(nullptr);
         struct tm tm_value;
@@ -225,7 +216,7 @@ void ClockService::draw(DisplayBackend& display, bool ble_connected, int battery
         v.mday = tm_value.tm_mday;
     }
     // Only rewrite the panel when something visible changed.
-    const uint32_t draw_key = make_draw_key(sod / 60U, v.colon_on, ble_connected, v.battery_bars);
+    const uint32_t draw_key = make_draw_key(sod, ble_connected, v.battery_bars);
     if (draw_key == last_draw_key_) {
         return;
     }

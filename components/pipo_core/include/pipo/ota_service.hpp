@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 #include "esp_err.h"
 #include "esp_ota_ops.h"
@@ -54,9 +55,16 @@ class OtaService {
     esp_err_t set_packet_size(uint16_t packet_size);
     uint8_t handle_control_write(uint8_t opcode);
     uint8_t handle_data_write(const uint8_t* data, size_t len);
-    void poll();
+    // Main loop: reboots after an update, and gives up on one whose data
+    // stopped coming (true once then, so the app can be told).
+    bool poll();
 
   private:
+    static constexpr int64_t kStallUs = 30000000;
+    // Writes arrive on the NimBLE host task, the stall check runs on the main
+    // loop; recursive because the handlers end in set_error() and reset().
+    std::recursive_mutex mutex_;
+    int64_t last_rx_us_ = 0;
     bool in_progress_ = false;
     bool reboot_pending_ = false;
     uint16_t packet_size_ = 0;

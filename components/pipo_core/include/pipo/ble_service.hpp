@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstddef>
 #include <functional>
@@ -30,6 +31,11 @@ class BleService {
     uint8_t ota_handle_data(const uint8_t* data, size_t len);
     // Notifies an OTA control code, with its payload for acks and credits.
     void ota_notify_control(uint8_t code) const;
+    // With the gate on, an update request waits until the main loop answers
+    // it: a tap on the head allows it, and the rest of that connection.
+    void set_ota_gate(bool on) { ota_gate_ = on; }
+    bool ota_waiting() const { return ota_waiting_; }
+    void answer_ota(bool allow);
     void on_connected(uint16_t conn_handle);
     void on_disconnected();
     void set_fast_connection_params();
@@ -46,6 +52,8 @@ class BleService {
     bool low_power_radio_ = false;
     bool link_quiet_ = false;
     OtaService ota_{};
+    std::atomic<bool> ota_gate_{false};
+    std::atomic<bool> ota_waiting_{false};
     bool connected_ = false;
     // Advertising is off by default; the app decides when to advertise
     // (touch present: on touch, for the BLE window; touch absent: continuously).

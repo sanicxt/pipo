@@ -1,41 +1,15 @@
 import { faceSvgPath, OLED_H, OLED_W } from './oled-renderer';
 
-// Mouth the device would most likely wear with each expression, so the
-// mascot reads the same as the OLED without needing the live mouth state.
-const MOUTH_FOR: Record<string, string> = {
-  sad: 'frown',
-  cry: 'frown',
-  worried: 'frown',
-  nervous: 'frown',
-  scared: 'frown',
-  surprised: 'ooo',
-  awe: 'ooo',
-  knocked: 'ooo',
-  angry: 'flat',
-  furious: 'flat',
-  annoyed: 'flat',
-  frustrated: 'flat',
-  focused: 'flat',
-  unimpressed: 'flat',
-  skeptic: 'flat',
-  suspicious: 'flat',
-  sleepy: 'flat',
-  serene: 'flat',
-  uwu: 'uwum',
-  xd: 'xdm',
-};
+const faceCache = new Map<string, ReturnType<typeof faceSvgPath>>();
 
-const faceCache = new Map<string, { eyes: string; mouth: string }>();
-
-export function botFacePath(expression: string, mouth?: string): { eyes: string; mouth: string } {
+export function botFacePath(expression: string, mouth?: string, style = 0): ReturnType<typeof faceSvgPath> {
   const raw = (expression || 'neutral').toLowerCase();
   // Blink and wink are one-shot actions, not presets; show the closest held face.
   const expr = raw === 'blink' ? 'sleepy' : raw === 'wink' ? 'squint' : raw;
-  const m = mouth ?? (raw === 'blink' || raw === 'wink' ? 'smile' : (MOUTH_FOR[expr] ?? 'smile'));
-  const key = `${expr}|${m}`;
+  const key = `${expr}|${mouth ?? ''}|${style}`;
   let d = faceCache.get(key);
   if (!d) {
-    d = faceSvgPath(expr, m);
+    d = faceSvgPath(expr, mouth, style);
     faceCache.set(key, d);
   }
   return d;
@@ -53,11 +27,11 @@ const PINK = '#F6A8C6';
 const svgCache = new Map<string, string>();
 
 /** The gold robot mascot with an engine-accurate face, as SVG markup. */
-export function botSvg(expression: string, variant: BotVariant = 'full', mouth?: string): string {
-  const key = `${variant}|${expression}|${mouth ?? ''}`;
+export function botSvg(expression: string, variant: BotVariant = 'full', mouth?: string, style = 0): string {
+  const key = `${variant}|${expression}|${mouth ?? ''}|${style}`;
   const hit = svgCache.get(key);
   if (hit) return hit;
-  const face = botFacePath(expression, mouth);
+  const face = botFacePath(expression, mouth, style);
   let body = '';
   if (variant !== 'screen') {
     for (const cx of [30, 210]) {
@@ -86,7 +60,7 @@ export function botSvg(expression: string, variant: BotVariant = 'full', mouth?:
   body += '<rect x="54" y="46" width="132" height="70" rx="12" fill="#0E1018"/>';
   body +=
     '<g transform="translate(120 81) scale(0.94) translate(-64 -32)">' +
-    `<path d="${face.eyes}" fill="${PINK}"/><path d="${face.mouth}" fill="${PINK}"/></g>`;
+    `<path d="${face.cheeks}" fill="${PINK}" fill-opacity="0.5"/><path d="${face.eyes}" fill="${PINK}"/><path d="${face.mouth}" fill="${PINK}"/></g>`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${BOT_BOX[variant].box}">${body}</svg>`;
   svgCache.set(key, svg);
   return svg;

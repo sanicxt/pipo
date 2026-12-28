@@ -86,13 +86,13 @@ void BuzzerService::play_seq(const Note* notes, int count) {
             break;
         }
         // One note at a time, so a cancel takes effect within a note.
-        rmt_tx_wait_all_done(ch, -1);
+        rmt_tx_wait_all_done(ch, static_cast<int>(n.duration_ms) + 200);
     }
 
     // Wait for all queued transmissions to finish before touching the channel.
     // rmt_disable mid-transmission leaves the RMT in a glitch state that
     // produces a saw-like residual waveform on the pin.
-    rmt_tx_wait_all_done(ch, -1);
+    rmt_tx_wait_all_done(ch, 1000);
     rmt_disable(ch);
     gpio_set_level(static_cast<gpio_num_t>(pin_), 0);
     rmt_enable(ch);

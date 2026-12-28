@@ -18,8 +18,7 @@ This is the active command surface for the ESP-IDF firmware in this repository.
 - `curious`
 - `nervous`
 - `knocked` / `dizzy`
-- `neutral` / `normal` / `reset`
-- `idle`
+- `neutral` / `normal` / `idle` / `reset` (looks around at random and plays a small act now and then)
 - `raised`
 - Eye-shape set: `glee`, `worried`, `focused`, `annoyed`, `skeptic`, `frustrated`,
   `unimpressed`, `suspicious`, `squint`, `furious`, `scared`, `awe`
@@ -30,7 +29,7 @@ This is the active command surface for the ESP-IDF firmware in this repository.
 
 ## Mouth + Actions
 
-- Mouth shapes: `smile`, `frown`, `open`, `ooo`, `flat`, `uwum`, `xdm`
+- Mouth shapes: `smile`, `frown`, `open`, `ooo`, `flat`, `uwum`, `xdm`, `smirk`, `zigzag`, `bigo`, `grin`, `pout`, `wavy`, `blep`, `grit`, `tiny`
 - Timed animations: `talk [ms]`, `chew [ms]`, `wobble [ms]`
 - Actions: `blink`, `wink`, `winkr`, `laugh`, `cry`
 
@@ -66,7 +65,8 @@ This is the active command surface for the ESP-IDF firmware in this repository.
   - Most expressions also get a short wind-up first (duck, rise, glance away or squint).
 - `head:<yaw>,<pitch>,<roll>` adds a manual head offset in degrees (testing); `head:` resets it.
 - `perf:` returns the average and peak render time over the last 5 s.
-- `confused` and `laugh` now play for about 1.2 s / 1.6 s and fade out instead of running forever.
+- `laugh` plays for about 1.6 s and fades out; the other expressions and effects stay until the next one.
+- Every expression brings its own mouth, eyebrows, symbol and movement; a mouth command after it changes only the mouth.
 
 ## Settings Sync (`s:` / `set:`)
 
@@ -76,9 +76,9 @@ This is the active command surface for the ESP-IDF firmware in this repository.
 
 Common keys:
 
-- `ew`, `eh`, `es`, `er`, `mw`
+- `ep`: eye style, 0 `bubble`, 1 `robo`, 2 `bean`: the shape of the eyes and how they move (also `eyes:<name>`; `eyes:`
+  reads it). It replaces the old size and timing keys `ew`, `eh`, `es`, `er`, `mw`, `bi`, `gs`, `os` and `ss`, which are ignored now.
 - `td` touch hold ms
-- `bi`, `gs`, `os`, `ss`
 - `tr` transition style (0 auto, 1 morph, 2 slide, 3 turn, 4 wipe), `dp` 3D depth 0-100, `ee` eye side edges when the head turns (0 off, 1 dotted, 2 solid; NVS `ee`)
 - `st` auto-sleep minutes (see `sleep:timer=`), `so` screen-off minutes (see `set:so=`)
 
@@ -90,33 +90,39 @@ fixed per board in profiles (`components/pipo_core/src/boards.cpp`). Each device
 ## Gesture Commands
 
 - `gs` / `gx`
-- `ga=index:action`
+- `ga=index:action` (up to 24 characters, no commas, quotes or backslashes; `ga:err` otherwise)
 - `gm=1|0`
 - `gc`
 - `gi`
 - `gs:` gesture settings payload
-- `grt=<ms>` how long a reaction is shown
+- `grt=<ms>` how long a reaction is shown; afterwards Pipo goes back to the face it had, unless the app changed it meanwhile (reactions don't stop shuffle). 100-60000
 - `gcf=<percent>` match confidence: how clearly the best gesture must beat the runner-up (0 accepts any match)
-- `gcd=<ms>` cooldown after a reaction
+- `gcd=<ms>` cooldown after a reaction, 0-60000
 - `gst=<dps>` shake, `gpt=<g>` pat, `gvt=<g>` swipe, `gtt=<0-1>` touch share, `gtd=<deg>` pickup tilt thresholds
 - `ginv=1|0` inverted mount
+- `mpu:` reads the motion sensor's power state: `full`, `accel` (still for 4 s: gyro off, about 0.5 mA instead of 3.5-4;
+  any motion or touch brings it back), `doze` (screen off, watching to be picked up, well under 0.1 mA) or `off` (`gm=0`, clock, menu)
 - `gcal:pat|shake|swipe|pickup`, `gcal:status`, `gcal:stop` guided calibration. Without an IMU only pat
   calibrates; it sets the taps per pat (NVS `gtn`, 1-3).
 
 How gestures are classified (`gesture_classifier.cpp`, host test in `tools/gesture_sim/test.sh`):
 the IMU samples at 200 Hz into its FIFO (~94 Hz low-pass) and every sample is classified, so
-10-20 ms jolts like a knock are caught even though the main loop runs at 30 Hz. A window opens on the first jolt, rotation, tilt or touch and closes once Pipo has been still for
-150 ms (250 ms to 1.2 s, and always 250 ms before a held touch would open the menu). Each gesture
-is then scored against its threshold. Indices are fixed (`ga=<index>:<action>`); new gestures are appended.
+10-20 ms jolts like a knock are caught even though the main loop runs at 30 Hz. The classifier
+tracks which way is up (gyro, corrected by the accelerometer), so it can split motion into
+vertical and sideways parts, measure height since Pipo last rested, and tell resting from held.
+A window opens on the first jolt, rotation, tilt, lift or touch and closes once Pipo has been
+still for 150 ms (250 ms to 1.2 s, and always 250 ms before a held touch would open the menu).
+A possible pickup then waits up to 500 ms to see whether Pipo is held or settles back. Each
+gesture is then scored against its threshold. Indices are fixed (`ga=<index>:<action>`); new gestures are appended.
 
 | # | Name | Detected as | Needs |
 |---|---|---|---|
 | 0 | `pat` | a vertical jolt while touched, or a tap (press under 600 ms) with the body still | touch |
-| 1 | `shake` | rotation or sideways jolts that change direction several times | IMU |
-| 2 | `swipe` | a sideways jolt while touched | both |
-| 3 | `pickup` | tilting away from the resting pose, or a sustained upward push (setting down does not count) | IMU |
+| 1 | `shake` | rotation or sideways swings that keep changing direction (a sustained rhythm, not one bounce) | IMU |
+| 2 | `swipe` | a sideways push while touched | both |
+| 3 | `pickup` | lifted (about 3 cm) or tilted off a rest, and still held afterwards (setting down, sliding and spinning on the desk do not count) | IMU |
 | 4 | `double` | more taps than a pat needs | touch |
-| 5 | `knock` | one short jolt with nobody touching (on Pipo or the desk) | IMU |
+| 5 | `knock` | one short jolt that dies away, on a resting Pipo nobody touches (on Pipo or the desk) | IMU |
 | 6 | `spin` | retired: never reported, index reserved | — |
 | 7 | `flip` | turned upside down | IMU |
 | 8 | `toss` | retired (fired on ordinary handling); a toss now reads as a pickup | — |
@@ -130,7 +136,8 @@ the app hides them.
 
 `gdbg:on` / `gdbg:off` (`gdbg` toggles) streams one status line per gesture window for tuning on
 real hardware, RAM only and off at boot:
-`gdbg:<winner> c<conf%> w<window ms> g<peak dps> z<g> xy<g> t<tilt°> y<yaw°> tp<touch %>[T] st<strong ms> r<rev>/<soft> k<taps> | <name><score> …`.
+`gdbg:<winner> c<conf%> w<window ms> g<peak dps> z<g> xy<g> p<push g> t<tilt°> y<yaw°> h<lift cm>[R][H] tp<touch %>[T] st<strong ms> d<decay> r<rev>/<soft> k<taps> | <name><score> …`
+(`R` rested before, `H` held after, `d` how much of the peak jolt is left 150 ms later).
 The app shows it under Moves → Tuning in developer builds only (`PIPO_DEV=1`, which
 `bun run android` sets); debug APKs also log it to `adb logcat -s PipoGest`.
 
@@ -162,7 +169,7 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 - `tw:` -> touch wake status
 - `sleep` / `sleep:now` -> enters deep sleep immediately (returns `sleep:ok`, or `sleep:unavailable` if the board lacks a touch wake pin or power rail)
 - `sleep:timer=<0-120>` (or `set:st=<0-120>`) -> battery-saver auto-sleep inactivity timer in minutes (`0` = off; persisted in NVS). Until set, battery boards default to `30` and USB boards to `0`. Touch, gestures and app commands (not the `s:`/`bat` polls) count as activity, and the timer doesn't run while a phone is connected.
-- `set:so=<0-60>` -> screen off after this many minutes without activity (`0` = never, the default; NVS `scr_off`, sync `settings.so`). The OLED and the IMU power down while BLE stays connected and advertising. Touch and interactive app commands turn it back on; a `notify:` notice lights it only while the notice shows. `notify:` and the app's `clock:sync=` don't count as activity.
+- `set:so=<0-60>` -> screen off after this many minutes without activity (`0` = never, the default; NVS `scr_off`, sync `settings.so`). The OLED powers down while BLE stays connected and advertising. Touch, picking Pipo up (unless gestures are off) and interactive app commands turn it back on; a `notify:` notice lights it only while the notice shows. `notify:` and the app's `clock:sync=` don't count as activity.
 
 ## Shuffle
 
@@ -204,6 +211,8 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 - `bat:cal` / `bat:cal=<gain>,<offset_mv>` / `bat:cal=reset` — view, set (gain `0.5–1.5`, offset `-500..500 mV`), or reset two-point battery calibration saved in NVS (`bat_gain`, `bat_off`). `bat:cal` also reports the latest unfiltered `raw` mV reading for multimeter calibration.
 - `wifi:ssid=<ssid>` — stores the WiFi SSID in NVS (used for time sync)
 - `wifi:pass=<password>` — stores the WiFi password in NVS
+- `wifi:get` — replies `{"type":"wifi","ssid":…,"pass":…}`. With a touch sensor Pipo first asks for a tap on
+  its head: `confirm:tap` while it waits (25 s), then the reply, or `confirm:no`. One tap covers the connection.
 - `wifi:sync` — one-shot WiFi connect + NTP sync (time.google.com), sets the clock, then disconnects WiFi.
   Notifies `wifi sync ok` or `wifi sync failed: <reason>`. WiFi transmits at 8.5 dBm so its bursts don't brown
   out a battery board, and with a battery gauge it is skipped below 3.5 V (`battery too low for wifi`), at boot too.
@@ -213,6 +222,9 @@ curly quotes, dashes and `…` become ASCII, emoji are dropped. Render the scree
 - OTA transport is BLE chunked full-image update (`.bin`): the app writes the packet size (2 bytes LE) and
   an 8-byte meta block (`4c 52`, packet size, total size u32 LE) to the data characteristic, then `01`
   (request) to the control characteristic.
+- With a touch sensor, `01` is answered only after a tap on Pipo's head (once per connection): the ack comes then, or
+  `03` after 25 s without one. Apps should wait longer than that. Boards without touch answer at once.
+- An update whose data stops for 30 s is abandoned with `06`.
 - The request ack is `02 <protocol> <credit batch> <window>`; current firmware sends `02 02 08 10`
   (credit every 8 packets, window 16).
   With protocol 2 the app writes firmware packets **without response** and keeps at most `<window>`

@@ -28,3 +28,9 @@ __pycache__/
 
 # Written by CI with the release version; local builds use git describe.
 /version.txt
+
+# Firmware images (OTA builds etc.); never commit them.
+*.bin
+
+# Private notes
+components/pipo_core/src/tt.txt
