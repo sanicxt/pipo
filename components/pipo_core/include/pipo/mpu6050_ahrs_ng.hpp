@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "driver/i2c_master.h"
+#include "pipo/mahony_filter.hpp"
 
 namespace pipo {
 
@@ -73,7 +74,7 @@ class Mpu6050AhrsNg {
     const char* chip_name() const;
     uint8_t address() const { return addr_; }
 
-    void set_filter_gains(float kp, float ki) { kp_ = kp; ki_ = ki; }
+    void set_filter_gains(float kp, float ki) { ahrs_.kp = kp; ahrs_.ki = ki; }
     void set_accel_cal(float off_x, float off_y, float off_z, float sc_x, float sc_y, float sc_z);
     void set_gyro_offsets(float off_x, float off_y, float off_z);
 
@@ -95,7 +96,6 @@ class Mpu6050AhrsNg {
     int read_fifo();
     void reset_fifo();
     void process_sample(const int16_t raw[6], float dt);
-    void mahony_update(float ax, float ay, float az, float gx, float gy, float gz, float dt);
     void compute_euler();
 
     uint8_t addr_ = 0x68;
@@ -121,12 +121,7 @@ class Mpu6050AhrsNg {
     float g_off_[3] = {0.0f, 0.0f, 0.0f};
     float a_cal_[6] = {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f};
 
-    float q_[4] = {1.0f, 0.0f, 0.0f, 0.0f};
-    float kp_ = 30.0f;
-    float ki_ = 0.0f;
-    float ix_ = 0.0f;
-    float iy_ = 0.0f;
-    float iz_ = 0.0f;
+    MahonyFilter ahrs_{};
 
     Mpu6050Data data_{};
     ImuFrame batch_[kMaxBatch] = {};

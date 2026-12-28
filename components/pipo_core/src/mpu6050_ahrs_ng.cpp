@@ -100,9 +100,7 @@ bool Mpu6050AhrsNg::begin(int sda_pin, int scl_pin, uint32_t i2c_clock_hz, i2c_p
     calibrating_ = true;
     cal_restarts_ = 0;
     restart_calibration();
-    ix_ = iy_ = iz_ = 0.0f;
-    q_[0] = 1.0f;
-    q_[1] = q_[2] = q_[3] = 0.0f;
+    ahrs_.reset();
     return found;
 }
 
@@ -247,9 +245,7 @@ bool Mpu6050AhrsNg::update() {
                                    (static_cast<float>(asum_[1]) / kCalSamples - a_cal_[1]) * a_cal_[4],
                                    (static_cast<float>(asum_[2]) / kCalSamples - a_cal_[2]) * a_cal_[5]);
             // Restart the filter in the new frame so it does not swing over.
-            q_[0] = 1.0f;
-            q_[1] = q_[2] = q_[3] = 0.0f;
-            ix_ = iy_ = iz_ = 0.0f;
+            ahrs_.reset();
             last_us_ = esp_timer_get_time();
             reset_fifo();
         }
@@ -329,7 +325,7 @@ void Mpu6050AhrsNg::process_sample(const int16_t raw[6], float dt) {
     data_.gyDps = rgy * kGToDps;
     data_.gzDps = rgz * kGToDps;
 
-    mahony_update(ax, ay, az, rgx * kGscale, rgy * kGscale, rgz * kGscale, dt);
+    ahrs_.update(ax, ay, az, rgx * kGscale, rgy * kGscale, rgz * kGscale, dt);
 
     if (batch_size_ < kMaxBatch) {
         ImuFrame& f = batch_[batch_size_++];
@@ -434,57 +430,7 @@ void Mpu6050AhrsNg::low_power_accel_only(uint8_t wake_freq) {
 }
 
 void Mpu6050AhrsNg::compute_euler() {
-    data_.roll = std::atan2((q_[0] * q_[1] + q_[2] * q_[3]), 0.5f - (q_[1] * q_[1] + q_[2] * q_[2])) * 180.0f / kPi;
-    data_.pitch = std::asin(2.0f * (q_[0] * q_[2] - q_[1] * q_[3])) * 180.0f / kPi;
-    data_.yaw = -std::atan2((q_[1] * q_[2] + q_[0] * q_[3]), 0.5f - (q_[2] * q_[2] + q_[3] * q_[3])) * 180.0f / kPi;
-}
-
-void Mpu6050AhrsNg::mahony_update(float ax, float ay, float az, float gx, float gy, float gz, float dt) {
-    const float tmp = ax * ax + ay * ay + az * az;
-    if (tmp > 0.0f) {
-        const float recip_norm = 1.0f / std::sqrt(tmp);
-        ax *= recip_norm;
-        ay *= recip_norm;
-        az *= recip_norm;
-
-        const float vx = q_[1] * q_[3] - q_[0] * q_[2];
-        const float vy = q_[0] * q_[1] + q_[2] * q_[3];
-        const float vz = q_[0] * q_[0] - 0.5f + q_[3] * q_[3];
-
-        const float ex = ay * vz - az * vy;
-        const float ey = az * vx - ax * vz;
-        const float ez = ax * vy - ay * vx;
-
-        if (ki_ > 0.0f) {
-            ix_ += ki_ * ex * dt;
-            iy_ += ki_ * ey * dt;
-            iz_ += ki_ * ez * dt;
-            gx += ix_;
-            gy += iy_;
-            gz += iz_;
-        }
-
-        gx += kp_ * ex;
-        gy += kp_ * ey;
-        gz += kp_ * ez;
-    }
-
-    dt *= 0.5f;
-    gx *= dt;
-    gy *= dt;
-    gz *= dt;
-    const float qa = q_[0], qb = q_[1], qc = q_[2];
-
-    q_[0] += (-qb * gx - qc * gy - q_[3] * gz);
-    q_[1] += (qa * gx + qc * gz - q_[3] * gy);
-    q_[2] += (qa * gy - qb * gz + q_[3] * gx);
-    q_[3] += (qa * gz + qb * gy - qc * gx);
-
-    const float recip_norm = 1.0f / std::sqrt(q_[0] * q_[0] + q_[1] * q_[1] + q_[2] * q_[2] + q_[3] * q_[3]);
-    q_[0] *= recip_norm;
-    q_[1] *= recip_norm;
-    q_[2] *= recip_norm;
-    q_[3] *= recip_norm;
+    ahrs_.euler(&data_.roll, &data_.pitch, &data_.yaw);
 }
 
 }  // namespace pipo
