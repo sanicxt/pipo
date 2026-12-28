@@ -41,6 +41,9 @@ class CommandRouter {
     void set_runtime_config(const BoardConfig* config) { runtime_config_ = config; }
     void set_buzzer_callback(std::function<void(bool)> cb) { buzzer_cb_ = std::move(cb); }
     void set_sleep_callback(std::function<void()> cb) { sleep_cb_ = std::move(cb); }
+    // Asked before a command that gives something private away. True: a tap
+    // on Pipo's head is needed first, and the command will be run again then.
+    void set_confirm_callback(std::function<bool(const std::string& cmd)> cb) { confirm_cb_ = std::move(cb); }
     uint32_t notif_duration_ms() const { return notif_duration_ms_; }
     // The expression on screen, by command name, whoever chose it (app,
     // shuffle or a gesture reaction). Reported in sync and as "face=".
@@ -78,6 +81,7 @@ class CommandRouter {
     uint32_t notif_duration_ms_ = 5000;
     std::function<void(bool)> buzzer_cb_;
     std::function<void()> sleep_cb_;
+    std::function<bool(const std::string&)> confirm_cb_;
 };
 
 }  // namespace pipo

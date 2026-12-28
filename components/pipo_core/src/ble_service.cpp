@@ -362,6 +362,7 @@ void BleService::on_connected(uint16_t conn_handle) {
 
 void BleService::on_disconnected() {
     connected_ = false;
+    ota_waiting_ = false;
     if (ota_.in_progress() && !ota_.reboot_pending()) {
         ota_.set_error("BLE Disconnected");
     }
@@ -410,7 +411,21 @@ void BleService::set_link_quiet(bool quiet) {
     ble_gap_update_params(s_conn_handle, &params);
 }
 
+void BleService::answer_ota(bool allow) {
+    if (!ota_waiting_.exchange(false)) return;
+    if (allow) {
+        ota_gate_ = false;
+        ota_notify_control(ota_handle_control(OtaService::kCtrlRequest));
+    } else {
+        ota_notify_control(OtaService::kCtrlRequestNak);
+    }
+}
+
 uint8_t BleService::ota_handle_control(uint8_t opcode) {
+    if (opcode == OtaService::kCtrlRequest && ota_gate_) {
+        ota_waiting_ = true;
+        return OtaService::kCtrlNop;
+    }
     const uint8_t code = ota_.handle_control_write(opcode);
     if (code == OtaService::kCtrlRequestAck) {
         set_fast_connection_params();

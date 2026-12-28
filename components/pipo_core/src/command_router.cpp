@@ -938,6 +938,7 @@ std::string CommandRouter::dispatch(const std::string& raw, uint32_t now_ms, boo
         return started ? "wifi scan started" : "wifi busy";
     }
     if (cmd == "wifi:get") {
+        if (confirm_cb_ && confirm_cb_(cmd)) return "confirm:tap";
         return "{\"type\":\"wifi\",\"ssid\":\"" + json_escape(wifi_.ssid()) + "\",\"pass\":\"" +
                json_escape(wifi_.pass()) + "\"}";
     }

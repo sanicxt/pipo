@@ -118,6 +118,10 @@ void draw_update(DisplayBackend& d, const UpdateView& v, uint32_t now_ms);
 // Teaching Pipo a gesture: "show me a pat!". progress 0-1, done = learnt.
 void draw_practice(DisplayBackend& d, const char* gesture, bool started, float progress, bool done, uint32_t now_ms);
 
+// Asks for a tap on the head before something private or risky happens.
+// `left` is the time remaining, 1 -> 0.
+void draw_confirm(DisplayBackend& d, const char* what, float left, uint32_t now_ms);
+
 // Shown for a moment before sleeping off a brownout.
 void draw_low_power(DisplayBackend& d);
 

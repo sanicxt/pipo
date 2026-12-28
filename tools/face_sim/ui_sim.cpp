@@ -144,7 +144,7 @@ void notify(SimDisplayBackend& d) {
     run(4000);
 }
 
-// Eating an update, then done, then a failed one; a
+// Eating an update, then done, then a failed one; the head-tap request, a
 // practice round and the low-power note.
 void misc(SimDisplayBackend& d) {
     uint32_t t = 0;
@@ -155,11 +155,12 @@ void misc(SimDisplayBackend& d) {
     }
     for (; t < 4500; t += kFrameMs) ui::draw_update(d, {ui::UpdateView::kDone, 100, "waking up again"}, t);
     for (; t < 6000; t += kFrameMs) ui::draw_update(d, {ui::UpdateView::kFailed, 0, "Missing data!"}, t);
-    for (; t < 8500; t += kFrameMs) {
-        const float k = (t - 6000) / 2500.0f;
+    for (; t < 8500; t += kFrameMs) ui::draw_confirm(d, "to update", 1.0f - (t - 6000) / 2500.0f, t);
+    for (; t < 11000; t += kFrameMs) {
+        const float k = (t - 8500) / 2500.0f;
         ui::draw_practice(d, "pat", k > 0.25f, k, k > 0.75f, t);
     }
-    for (; t < 9500; t += kFrameMs) ui::draw_low_power(d);
+    for (; t < 12000; t += kFrameMs) ui::draw_low_power(d);
 }
 
 }  // namespace

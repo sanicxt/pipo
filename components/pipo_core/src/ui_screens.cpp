@@ -433,7 +433,7 @@ void draw_clock(DisplayBackend& d, const ClockView& v) {
 }
 
 // ---------------------------------------------------------------------------
-// Update, practice
+// Update, practice, confirm
 
 void draw_update(DisplayBackend& d, const UpdateView& v, uint32_t now_ms) {
     const float t = static_cast<float>(now_ms) * 0.001f;
@@ -483,6 +483,32 @@ void draw_practice(DisplayBackend& d, const char* gesture, bool started, float p
     face(d, acting(look, t, 64.0f, 22.0f, 0.75f));
     text_centred(d, 50, line);
     heart_trail(d, progress * 100.0f, 59, now_ms);
+    d.send_buffer();
+}
+
+void draw_confirm(DisplayBackend& d, const char* what, float left, uint32_t now_ms) {
+    const float t = static_cast<float>(now_ms) * 0.001f;
+    // An arrow taps the top of the head, which gives a little each time.
+    const float tap = std::fabs(std::sin(t * 4.0f));
+    const float squash = tap > 0.8f ? (tap - 0.8f) * 0.8f : 0.0f;
+    d.clear();
+    LittleFace f;
+    f.look = LOOK_CURIOUS;
+    f.scale = 0.62f;
+    f.cy = 30.0f + squash * 8.0f;
+    f.sx = 1.0f + squash;
+    f.sy = 1.0f - squash;
+    f.look_y = -1.5f;
+    f.open = blinking(now_ms) ? 0.0f : 1.0f;
+    face(d, f);
+    const int ay = static_cast<int>(std::lround(tap * 6.0f));
+    d.set_color(1);
+    d.fill_box(62, ay, 5, 6);
+    d.fill_triangle(58, ay + 6, 70, ay + 6, 64, ay + 12);
+    d.set_font_small();
+    text_centred(d, 51, "boop my head");
+    text_centred(d, 60, what);
+    d.fill_box(0, 63, static_cast<int>(128.0f * clampf(left, 0.0f, 1.0f)), 1);
     d.send_buffer();
 }
 

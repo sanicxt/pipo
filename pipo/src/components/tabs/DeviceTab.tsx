@@ -283,7 +283,7 @@ export function DeviceTab({
     // Only fills an empty box, so what is being typed stays.
     if (next && !pass) {
       const stored = await fetchWifiPassword();
-      if (stored === null) return showToast("Pipo didn't answer");
+      if (stored === null) return showToast("Pipo didn't share it. Tap its head when it asks.");
       setPass(stored);
       setPassSeed((x) => x + 1);
     }

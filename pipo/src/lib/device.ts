@@ -2,6 +2,7 @@
 // Svelte app's ble.svelte.ts; the logic is unchanged, only the plumbing
 // (transport, storage, reactivity) moved to the Lynx host bridge.
 import { mouthForExpression } from './oled-renderer';
+import { showToast } from './toast';
 import { BLE_CONFIG } from './ble-config';
 import { utf8Decode, utf8Encode } from './bytes';
 import { haptic, keepScreenOn, storageGet, storageSet } from './native';
@@ -454,7 +455,8 @@ export async function fetchWifiPassword(): Promise<string | null> {
       if (wifiPassWaiter === done) wifiPassWaiter = null;
       resolve(pass);
     };
-    const timer = setTimeout(() => done(null), 4000);
+    // Pipo asks for a tap on its head first and gives up after 25 s.
+    const timer = setTimeout(() => done(null), 28_000);
     wifiPassWaiter = done;
   });
   await sendCommand('wifi:get');
@@ -884,6 +886,15 @@ function handleStatusBytes(bytes: Uint8Array) {
     return;
   }
 
+  if (value === 'confirm:tap') {
+    showToast("Tap Pipo's head to share the password", 'info', 6000);
+    return;
+  }
+  if (value === 'confirm:no') {
+    wifiPassWaiter?.(null);
+    return;
+  }
+
   if (value.startsWith('ver=')) {
     bleState.firmwareVersion = value.substring(4).trim();
     return;
@@ -1275,8 +1286,9 @@ export async function sendOTA(
       true,
     );
 
-    onProgress(1, 'Requesting update…');
-    const reqAckPromise = waitAck(10_000);
+    // Pipo with a touch sensor waits up to 25 s for a tap before it answers.
+    onProgress(1, "Tap Pipo's head to allow the update…");
+    const reqAckPromise = waitAck(28_000);
     await transport.write(
       BLE_CONFIG.OTA_SERVICE_UUID,
       BLE_CONFIG.OTA_CONTROL_UUID,
@@ -1287,7 +1299,7 @@ export async function sendOTA(
     const reqAck = reqAckBytes[0];
 
     if (reqAck !== OTA_CTRL_REQUEST_ACK) {
-      onProgress(0, `Update rejected (code ${reqAck}).`);
+      onProgress(0, "Pipo didn't get a tap on the head, so it kept its old firmware.");
       await otaCleanup();
       bleState.otaRunning = false;
       return false;

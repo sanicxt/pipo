@@ -616,6 +616,12 @@ esp_err_t Application::start() {
       sleep_requested_at_ms_ = static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
   });
 
+  commands_->set_confirm_callback([this](const std::string &cmd) {
+      if (trusted_ || hw_.touch != HwState::kPresent) return false;
+      confirm_cmd_ = cmd;
+      return true;
+  });
+
   power_.set_sleep_prepare_callback([this]() {
       buzzer_.stop();
       buzzer_.prepare_sleep();
@@ -660,6 +666,49 @@ void Application::run_queued_commands(uint32_t now_ms) {
       last_app_command_ms_ = now_ms;
     }
   }
+}
+
+bool Application::update_confirm(uint32_t now_ms) {
+  constexpr uint32_t kWaitMs = 25000;
+  const bool gate = hw_.touch == HwState::kPresent && !trusted_;
+  ble_.set_ota_gate(gate);
+  if (!ble_.connected()) {
+    trusted_ = false;
+    confirm_cmd_.clear();
+  }
+  const bool wanted = ble_.ota_waiting() || !confirm_cmd_.empty();
+  if (!wanted) {
+    if (confirming_) {
+      confirming_ = false;
+      clock_.invalidate();
+    }
+    return false;
+  }
+  if (!confirming_) {
+    confirming_ = true;
+    confirm_since_ms_ = now_ms;
+    display_->set_power_save(false);
+    screen_off_ = false;
+    menu_.close();
+  }
+  note_activity(now_ms);
+  update_power_saving(now_ms);
+  frame_ms_ = kFrameMs;
+
+  const uint32_t waited = now_ms - confirm_since_ms_;
+  // Ignore a touch already there when the question came up.
+  const bool tapped = power_.poll(now_ms) != ButtonEvent::kNone && waited > 400;
+  if (tapped || waited >= kWaitMs) {
+    const std::string cmd = std::move(confirm_cmd_);
+    confirm_cmd_.clear();
+    trusted_ = tapped;
+    ble_.answer_ota(tapped);
+    if (!cmd.empty()) ble_.notify_status(tapped ? commands_->handle(cmd, now_ms) : std::string("confirm:no"));
+    return true;
+  }
+  ui::draw_confirm(*display_, ble_.ota_waiting() ? "to update" : "to share wifi",
+                   1.0f - static_cast<float>(waited) / kWaitMs, now_ms);
+  return true;
 }
 
 void Application::tick() {
@@ -738,6 +787,8 @@ void Application::tick() {
     return;
   }
   // ---------------------------
+
+  if (update_confirm(now_ms)) return;
 
   const uint32_t sleep_timer = sleep_timer_setting_;
   if (sleep_timer != sleep_timer_minutes_) {

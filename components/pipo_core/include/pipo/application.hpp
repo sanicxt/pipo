@@ -46,6 +46,10 @@ private:
   void note_activity(uint32_t now_ms);
   void update_power_saving(uint32_t now_ms);
   void run_queued_commands(uint32_t now_ms);
+  // Anyone in range can connect, so an update and the WiFi password need
+  // someone who can reach Pipo: a tap on the head, once per connection.
+  // Returns true while its screen is up.
+  bool update_confirm(uint32_t now_ms);
 
   BoardConfig config_{};
   Preferences preferences_{};
@@ -70,6 +74,10 @@ private:
   bool was_clock_enabled_ = false;
   std::string notified_face_;
   bool was_menu_open_ = false;
+  bool trusted_ = false;          // tapped since the phone connected
+  std::string confirm_cmd_;       // waits for the tap
+  uint32_t confirm_since_ms_ = 0;
+  bool confirming_ = false;
   bool ble_window_open_ = false;
   bool was_ble_connected_ = false;
   bool was_tilted_ = false;
